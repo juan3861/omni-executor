@@ -78,7 +78,7 @@ def test_swebench_harness_strict_test_patch_and_wsl_namespace_builder(sandbox_di
     ws, _ = sandbox_dir
     repo_dir = ws / "repo"
     repo_dir.mkdir(parents=True, exist_ok=True)
-    assert SWEBenchHarness.win_path_to_wsl(r"F:\AetherMind_Universal_Agent") == "/mnt/f/AetherMind_Universal_Agent"
+    assert SWEBenchHarness.win_path_to_wsl(r"C:\omni_ws\repo") == "/mnt/c/omni_ws/repo"
 
     wsl_cmd = SWEBenchHarness.build_wsl_namespace_command(repo_dir, "pytest -q", network_none=True)
     assert wsl_cmd[:6] == ["wsl", "-d", "Ubuntu", "-u", "root", "--"]

@@ -229,8 +229,13 @@ class SWEBenchHarness:
 
     @staticmethod
     def win_path_to_wsl(path: Path | str) -> str:
-        p = Path(path).resolve()
-        raw = p.as_posix()
+        raw_str = str(path).strip()
+        m_win = re.match(r"^([A-Za-z]):[\\/](.*)$", raw_str)
+        if m_win:
+            drive = m_win.group(1).lower()
+            rest = m_win.group(2).replace("\\", "/").lstrip("/")
+            return f"/mnt/{drive}/{rest}" if rest else f"/mnt/{drive}"
+        raw = Path(path).resolve().as_posix()
         if len(raw) >= 2 and raw[1] == ":":
             drive = raw[0].lower()
             rest = raw[2:].lstrip("/")
