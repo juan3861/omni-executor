@@ -13,12 +13,14 @@ from .enhancers import (
 from .always_on_gateway import (
     AlwaysOnGatewayService,
     ChannelOutboundAdapter,
+    OutboundIdempotencyLedger,
     OutboxLedgerAdapter,
     TelegramOutboundAdapter,
     WebhookOutboundAdapter,
 )
 from .daemon_queue import DurableDaemonQueue
 from .daemon_worker import DurableDaemonWorker
+from .severe_resilience import SevereFailureResilienceSuite
 from .scheduler_receipts import (
     NaturalScheduleParser,
     ParsedSchedule,
@@ -36,7 +38,9 @@ __all__ = [
     "ContextBracket",
     "DurableDaemonQueue",
     "DurableDaemonWorker",
+    "OutboundIdempotencyLedger",
     "OutboxLedgerAdapter",
+    "SevereFailureResilienceSuite",
     "TelegramOutboundAdapter",
     "WebhookOutboundAdapter",
     "NaturalScheduleParser",

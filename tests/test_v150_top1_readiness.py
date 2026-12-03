@@ -133,9 +133,10 @@ def test_tui_live_diff_confirmation_and_question_handler(sandbox_dir):
     assert len(tui.streamed_events) == 1
 
 
-def test_swebench_failure_taxonomy_and_repo_root_hygiene():
+def test_swebench_failure_taxonomy_and_repo_root_hygiene(sandbox_dir):
+    ws, _ = sandbox_dir
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "15.0.0"
+    assert pyproject["project"]["version"].startswith("15.")
 
     # Passing ROOT directly as data_dir must still store runtime DBs under ROOT/data, not ROOT
     agent = AetherMindUniversalAgent(ROOT)
@@ -143,5 +144,5 @@ def test_swebench_failure_taxonomy_and_repo_root_hygiene():
 
     inst = SWEBenchInstance(instance_id="repo__x-1", repo="repo/x", base_commit="HEAD", problem_statement="fix bug")
     h = SWEBenchHarness(model_name="omni-v15")
-    rep = h.run_dataset([inst], solver_fn=lambda ws, i: {"status": "BUDGET_EXHAUSTED"})
+    rep = h.run_dataset([inst], workspace_root=ws, solver_fn=lambda _w, _i: {"status": "BUDGET_EXHAUSTED"})
     assert rep["failure_taxonomy"]["NO_PATCH"] == 1 or rep["failure_taxonomy"]["BUDGET_EXHAUSTED"] == 1

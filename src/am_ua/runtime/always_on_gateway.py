@@ -7,11 +7,13 @@ single crash-resilient background runtime (`omni daemon serve`).
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -137,6 +139,53 @@ class TelegramOutboundAdapter(ChannelOutboundAdapter):
             return {"ok": 200 <= int(resp.status) < 300, "channel": self.name, "status": int(resp.status)}
 
 
+class OutboundIdempotencyLedger:
+    """SQLite WAL idempotency ledger preventing duplicate outbound deliveries across worker crashes."""
+
+    def __init__(self, db_path: Path | str) -> None:
+        self.db_path = Path(db_path).resolve()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS outbound_deliveries (
+                    idempotency_key TEXT PRIMARY KEY,
+                    channel TEXT NOT NULL,
+                    recipient TEXT NOT NULL,
+                    payload_sha256 TEXT NOT NULL,
+                    ts REAL NOT NULL
+                )
+                """
+            )
+            conn.commit()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=15000")
+        return conn
+
+    def try_acquire(self, key: str, *, channel: str, recipient: str, text: str) -> bool:
+        payload_hash = hashlib.sha256(f"{channel}:{recipient}:{text}".encode("utf-8")).hexdigest()
+        with self._lock, self._connect() as conn:
+            try:
+                conn.execute(
+                    "INSERT INTO outbound_deliveries(idempotency_key, channel, recipient, payload_sha256, ts) VALUES (?, ?, ?, ?, ?)",
+                    (key, channel, recipient, payload_hash, time.time()),
+                )
+                conn.commit()
+                return True
+            except sqlite3.IntegrityError:
+                return False
+
+    def release(self, key: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM outbound_deliveries WHERE idempotency_key = ?", (key,))
+            conn.commit()
+
+
 class AlwaysOnGatewayService:
     """Resident coordinator tying schedules -> DurableDaemonWorker -> governed channel replies."""
 
@@ -154,6 +203,7 @@ class AlwaysOnGatewayService:
         self.db_dir = base
         self.queue = DurableDaemonQueue(base / "queue.db")
         self.schedule_store = RecurringScheduleStore(base / "schedules.db")
+        self.idempotency = OutboundIdempotencyLedger(base / "outbound_idempotency.db")
         self.worker = DurableDaemonWorker(
             self.queue,
             worker_id=worker_id,
@@ -192,8 +242,9 @@ class AlwaysOnGatewayService:
         text: str,
         authorized_objective: str = "send notify reply",
         metadata: Optional[Dict[str, Any]] = None,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Send an outbound reply strictly after `IntentAuthorityChecker` boundary verification."""
+        """Send an outbound reply strictly after `IntentAuthorityChecker` + `OutboundIdempotencyLedger` checks."""
         ch = (channel or "outbox").strip().lower()
         adapter = self.adapters.get(ch)
         if adapter is None:
@@ -202,22 +253,42 @@ class AlwaysOnGatewayService:
         dec = checker.check_action("channel_send", {"channel": ch, "recipient_id": recipient, "content": text})
         if not dec.allowed and ch != "outbox":
             return {"ok": False, "blocked_by_intent_authority": True, "reason": dec.reason}
-        return adapter.send(recipient=recipient, text=text, metadata=metadata)
+        idem = str(idempotency_key).strip() if idempotency_key else ""
+        if idem:
+            if not self.idempotency.try_acquire(idem, channel=ch, recipient=recipient, text=text):
+                return {
+                    "ok": True,
+                    "channel": ch,
+                    "recipient": recipient,
+                    "duplicate_suppressed": True,
+                    "idempotency_key": idem,
+                }
+        try:
+            res = adapter.send(recipient=recipient, text=text, metadata=metadata)
+            if idem and not res.get("ok", False):
+                self.idempotency.release(idem)
+            return res
+        except Exception:
+            if idem:
+                self.idempotency.release(idem)
+            raise
 
     def run_cycle(self) -> Dict[str, Any]:
-        """Execute one schedule-catchup + worker-claim + optional outbound reply dispatch cycle."""
+        """Execute one schedule-catchup + worker-claim + optional idempotent outbound reply dispatch cycle."""
         step = self.worker.tick(recover_stale=True, enqueue_due_schedules=True)
         dispatched: Optional[Dict[str, Any]] = None
         if step.get("claimed"):
             res = step.get("result") or {}
             summary = str(res.get("summary") or step.get("status") or "completed")
             adapter_target = "webhook" if "webhook" in self.adapters else "outbox"
+            tid = str(step.get("task_id") or "operator")
             dispatched = self.dispatch_outbound(
                 channel=adapter_target,
-                recipient=str(step.get("task_id") or "operator"),
+                recipient=tid,
                 text=summary,
-                authorized_objective=f"notify summary {step.get('task_id')}",
-                metadata={"task_id": step.get("task_id"), "receipt": step.get("receipt")},
+                authorized_objective=f"notify summary {tid}",
+                metadata={"task_id": tid, "receipt": step.get("receipt")},
+                idempotency_key=f"task:{tid}:{adapter_target}" if step.get("ok", True) else None,
             )
         return {"ok": bool(step.get("ok", True)), "step": step, "outbound": dispatched}
 

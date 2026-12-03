@@ -1,0 +1,12 @@
+{
+  "version": "15.1.0",
+  "doctor_topology_v2_ok": true,
+  "doctor_seal_valid": true,
+  "shield_grade": "A",
+  "severe_resilience_passed": "6/6",
+  "terminal_bench_agentic": "10/10",
+  "webarena_agentic": "5/5",
+  "swebench_verified_audited": "8/15",
+  "swebench_resolve_rate": 0.5333,
+  "cost_usd": 0.0
+}

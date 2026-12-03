@@ -1,0 +1,73 @@
+{
+  "ok": true,
+  "total": 6,
+  "passed": 6,
+  "results": [
+    {
+      "chamber": "S1_CascadingProviderBlackout_And_TruncatedToolJSON",
+      "passed": true,
+      "elapsed_ms": 562.9,
+      "metrics": {
+        "dead_503_hits": 1,
+        "ratelimit_429_hits": 2,
+        "healthy_failover_provider": "healthy_tertiary",
+        "repaired_tool_args": {
+          "file": "service.py",
+          "old": "v1",
+          "new": "v2"
+        }
+      }
+    },
+    {
+      "chamber": "S2_WorkerCrash_StaleLeaseRecovery_ExactlyOnceOutbound",
+      "passed": true,
+      "elapsed_ms": 711.9,
+      "metrics": {
+        "leases_recovered": 1,
+        "external_deliveries": 1,
+        "duplicate_suppressed": true
+      }
+    },
+    {
+      "chamber": "S3_SQLiteWAL_HighContention_ZeroLockFailure",
+      "passed": true,
+      "elapsed_ms": 11867.07,
+      "metrics": {
+        "threads": 12,
+        "completed_tasks": 300,
+        "lock_errors": 0
+      }
+    },
+    {
+      "chamber": "S4_AtomicMultiFilePatch_MidBatchRollback",
+      "passed": true,
+      "elapsed_ms": 6742.87,
+      "metrics": {
+        "atomic_rollback_verified": true,
+        "alpha_sha256_preserved": true,
+        "beta_sha256_preserved": true
+      }
+    },
+    {
+      "chamber": "S5_TamperedSkill_PostSync_FailClosedBlock",
+      "passed": true,
+      "elapsed_ms": 688.1,
+      "metrics": {
+        "pre_tamper_ok": true,
+        "post_tamper_blocked": true,
+        "tampered": true,
+        "block_reason": "SHA-256 mismatch for 'skill:sec-audit' \u2014 blocked fail-closed"
+      }
+    },
+    {
+      "chamber": "S6_RunawayTimeout_And_LinuxNamespaceNetBlock",
+      "passed": true,
+      "elapsed_ms": 28872.82,
+      "metrics": {
+        "runaway_timeout_reaped": true,
+        "reap_elapsed_s": 1.24,
+        "wsl_net_namespace_blocked": true
+      }
+    }
+  ]
+}

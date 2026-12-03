@@ -393,8 +393,63 @@ def build_provider_chain(
     return chain
 
 
+def _repair_truncated_json_dict(raw_str: str) -> Optional[Dict[str, Any]]:
+    """Repair common LLM tool-argument JSON faults: trailing commas, unclosed quotes, and missing closing braces."""
+    import re as _re
+
+    cleaned = _re.sub(r",\s*([}\]])", r"\1", raw_str.strip())
+    for candidate in (cleaned,):
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+
+    start = cleaned.find("{")
+    if start == -1:
+        return None
+    frag = cleaned[start:]
+    stack: List[str] = []
+    in_str = False
+    esc = False
+    for ch in frag:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            stack.append("}")
+        elif ch == "[":
+            stack.append("]")
+        elif ch in ("}", "]") and stack and stack[-1] == ch:
+            stack.pop()
+
+    repaired = frag
+    if in_str:
+        if esc:
+            repaired = repaired[:-1]
+        repaired += '"'
+    repaired = _re.sub(r",\s*$", "", repaired)
+    repaired += "".join(reversed(stack))
+    repaired = _re.sub(r",\s*([}\]])", r"\1", repaired)
+    try:
+        obj = json.loads(repaired)
+        if isinstance(obj, dict):
+            return obj
+    except json.JSONDecodeError:
+        pass
+    return None
+
+
 def _safe_parse_tool_args(raw: Any) -> Tuple[Dict[str, Any], str]:
-    """Parse tool arguments safely from dict or JSON string without crashing on partial JSON."""
+    """Parse tool arguments safely from dict or JSON string, repairing truncated/trailing-comma JSON."""
     if isinstance(raw, dict):
         return raw, json.dumps(raw, ensure_ascii=False)
     s = str(raw or "").strip()
@@ -409,7 +464,9 @@ def _safe_parse_tool_args(raw: Any) -> Tuple[Dict[str, Any], str]:
             parsed = extract_json_object(s)
             return parsed, s
         except ValueError:
-            pass
+            repaired = _repair_truncated_json_dict(s)
+            if repaired is not None:
+                return repaired, s
     return {"_raw": s}, s
 
 
@@ -444,11 +501,30 @@ class LLMClient:
         self,
         providers: Optional[List[ProviderSpec]] = None,
         *,
+        provider: Optional[str] = None,
+        model_map: Optional[Dict[str, str]] = None,
         timeout_s: float = 90.0,
         breaker_threshold: int = 3,
         breaker_cooldown_s: float = 25.0,
     ) -> None:
-        self.providers = providers if providers is not None else build_provider_chain()
+        chain = list(providers) if providers is not None else build_provider_chain()
+        if model_map:
+            chain = [
+                ProviderSpec(
+                    p.name,
+                    p.base_url,
+                    p.key_env,
+                    model_map.get(p.name, p.model),
+                    p.local,
+                    p.fallback_models,
+                    p.protocol,
+                )
+                for p in chain
+            ]
+        if provider:
+            pref = provider.strip().lower()
+            chain = [p for p in chain if p.name == pref] + [p for p in chain if p.name != pref]
+        self.providers = chain
         self.timeout_s = timeout_s
         self.breaker_threshold = breaker_threshold
         self.breaker_cooldown_s = float(breaker_cooldown_s)

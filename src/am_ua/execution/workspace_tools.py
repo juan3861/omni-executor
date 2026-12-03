@@ -433,7 +433,7 @@ class WorkspaceTools:
         if sandbox_mode == "hermetic":
             from am_ua.execution.hermetic_sandbox_bridge import HermeticSandboxBridge
 
-            return HermeticSandboxBridge().run_command(cmd, timeout_s=timeout)
+            return HermeticSandboxBridge().run_command(cmd, timeout_s=timeout, workspace=self.ws)
         if sandbox_mode == "docker":
             import shutil
 
@@ -452,6 +452,24 @@ class WorkspaceTools:
             else:
                 return {"exit_code": d_proc.returncode, "output": clip(str(d_out)), "elapsed_s": round(time.perf_counter() - t0_d, 2), "sandbox": "docker"}
         if os.name == "nt":
+            # Translate POSIX bash heredocs (e.g. `python - <<'PY'\n...\nPY`, `cat <<EOF > out.txt\n...\nEOF`) for PowerShell
+            heredoc_match = re.match(
+                r"^(?P<prefix>[^\n]*?)\s*<<-?\s*['\"]?(?P<tag>[A-Za-z_][A-Za-z0-9_]*)['\"]?(?P<suffix>[^\n]*)\r?\n(?P<body>.*)\r?\n(?P=tag)\s*$",
+                cmd,
+                re.DOTALL,
+            )
+            if heredoc_match:
+                prefix = heredoc_match.group("prefix").strip()
+                suffix = heredoc_match.group("suffix").strip()
+                body = heredoc_match.group("body")
+                target_pipe = f"{prefix} {suffix}".strip()
+                if re.match(r"^(?:cat|tee)\s*>\s*(?P<out>\S+)$", target_pipe):
+                    out_file = re.match(r"^(?:cat|tee)\s*>\s*(?P<out>\S+)$", target_pipe).group("out")
+                    cmd = f"@'\n{body}\n'@ | Set-Content -Encoding utf8 -Path {out_file}"
+                else:
+                    if re.match(r"^python3(\s|$)", target_pipe):
+                        target_pipe = re.sub(r"^python3\b", "python", target_pipe, count=1)
+                    cmd = f"@'\n{body}\n'@ | {target_pipe}"
             # Normalize MSYS/Git-Bash drive prefixes (`/f/...` -> `F:/...`) and add PowerShell call `&` before quoted executables
             cmd = re.sub(r'(^|\s|&&|;)(["\']?)/([A-Za-z])/', r'\1\2\3:/', cmd)
             if cmd.startswith(('"', "'")) and not cmd.startswith("&"):
@@ -464,7 +482,7 @@ class WorkspaceTools:
         try:
             proc = subprocess.run(
                 argv,
-                cwd=str(self.ws), env=scrubbed_env(), capture_output=True, text=True,
+                cwd=str(self.ws), env=scrubbed_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                 encoding="utf-8", errors="replace", timeout=timeout,
             )
             code, out = proc.returncode, (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
@@ -960,12 +978,18 @@ class WorkspaceTools:
         params = args.get("params") if isinstance(args.get("params"), dict) else {
             k: v for k, v in args.items() if k not in ("action", "rail")
         }
-        return DeterministicTaskOffloader.execute_rail(
+        out = DeterministicTaskOffloader.execute_rail(
             action,
             self.ws,
             params=params,
             run_fn=self.run,
         )
+        if isinstance(out, dict) and not out.get("ok"):
+            out.setdefault(
+                "hint",
+                "For custom Python scripts, SQLite mutations, or file transforms, call `run` (`python -c ...`) or `write_file`/`replace_in_file` directly.",
+            )
+        return out
 
     def _prepare_playbook_args(self, tool_name: str, bound_args: Dict[str, Any], _ws_tools: Any) -> Dict[str, Any]:
         out = dict(bound_args)

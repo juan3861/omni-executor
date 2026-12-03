@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sqlite3
+import threading
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -21,11 +22,13 @@ class DurableDaemonQueue:
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = Path(db_path).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._claim_lock = threading.Lock()
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=15.0)
+    def _connect(self, *, isolation_level: Optional[str] = "") -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0, isolation_level=isolation_level)
         conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -88,30 +91,46 @@ class DurableDaemonQueue:
         return tid
 
     def claim_next(self, worker_id: str, *, now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
-        """Atomically claim the highest-priority due task."""
+        """Atomically claim the highest-priority due task without multi-worker double-claim races."""
         now = time.time() if now_ts is None else float(now_ts)
-        with self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT * FROM daemon_tasks
-                WHERE status = 'queued' AND scheduled_at <= ?
-                ORDER BY priority DESC, created_at ASC
-                LIMIT 1
-                """,
-                (now,),
-            ).fetchone()
-            if row is None:
-                return None
-            conn.execute(
-                """
-                UPDATE daemon_tasks
-                SET status = 'running', worker_id = ?, updated_at = ?, attempts = attempts + 1
-                WHERE task_id = ? AND status = 'queued'
-                """,
-                (worker_id, now, row["task_id"]),
-            )
-            updated = conn.execute("SELECT * FROM daemon_tasks WHERE task_id = ?", (row["task_id"],)).fetchone()
-            return dict(updated) if updated else None
+        with self._claim_lock:
+            conn = self._connect(isolation_level=None)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    """
+                    SELECT * FROM daemon_tasks
+                    WHERE status = 'queued' AND scheduled_at <= ?
+                    ORDER BY priority DESC, created_at ASC
+                    LIMIT 1
+                    """,
+                    (now,),
+                ).fetchone()
+                if row is None:
+                    conn.execute("COMMIT")
+                    return None
+                cur = conn.execute(
+                    """
+                    UPDATE daemon_tasks
+                    SET status = 'running', worker_id = ?, updated_at = ?, attempts = attempts + 1
+                    WHERE task_id = ? AND status = 'queued'
+                    """,
+                    (worker_id, now, row["task_id"]),
+                )
+                if (cur.rowcount or 0) != 1:
+                    conn.execute("ROLLBACK")
+                    return None
+                updated = conn.execute("SELECT * FROM daemon_tasks WHERE task_id = ?", (row["task_id"],)).fetchone()
+                conn.execute("COMMIT")
+                return dict(updated) if updated else None
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
 
     def complete(self, task_id: str, result: Dict[str, Any]) -> None:
         now = time.time()

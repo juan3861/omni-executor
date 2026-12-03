@@ -393,13 +393,20 @@ class CDPIndexedBrowser:
                     ),
                 }
 
-        if act_name == "goto" and (url or target):
+        if act_name in ("observe", "refresh"):
+            obs = self.observe(url=str(url) if url else None, force_reload=(act_name == "refresh"))
+            return {"ok": bool(obs.get("ok", True)), "action": act_name, "observation": obs}
+
+        if act_name in ("extract", "extract_text", "get_text"):
+            return self.extract(selector=str(target or "body"))
+
+        if act_name in ("goto", "navigate", "open", "visit") and (url or target):
             dest = str(url or target)
             allowed, reason = self.is_url_allowed(dest)
             if not allowed:
-                return {"ok": False, "blocked_by_domain_guard": True, "action": "goto", "url": dest, "error": reason}
+                return {"ok": False, "blocked_by_domain_guard": True, "action": act_name, "url": dest, "error": reason}
             obs = self.observe(url=dest)
-            return {"ok": True, "action": "goto", "observation": obs}
+            return {"ok": True, "action": act_name, "observation": obs}
 
         page = self._ensure_page()
 
@@ -474,6 +481,12 @@ class CDPIndexedBrowser:
                     page.locator(locator_str).first.press(str(text or "Enter"), timeout=5000)
                 else:
                     page.keyboard.press(str(text or "Enter"))
+            elif act_name == "scroll":
+                if locator_str:
+                    page.locator(locator_str).first.scroll_into_view_if_needed(timeout=5000)
+                else:
+                    delta_y = -500 if str(text or target or "").strip().lower() == "up" else 500
+                    page.mouse.wheel(0, delta_y)
             else:
                 return {"ok": False, "error": f"Unsupported browser action: {action!r}"}
         except Exception as exc:

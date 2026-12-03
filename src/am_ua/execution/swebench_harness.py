@@ -11,8 +11,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 import difflib
 import json
+import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -59,7 +61,18 @@ class SWEBenchHarness:
     @staticmethod
     def snapshot_files(workspace: Path) -> Dict[str, str]:
         snap: Dict[str, str] = {}
-        skip = {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules"}
+        skip = {
+            ".git",
+            "__pycache__",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".mypy_cache",
+            ".hypothesis",
+            ".am_swe_state",
+            ".venv",
+            "venv",
+            "node_modules",
+        }
         for fp in sorted(workspace.rglob("*")):
             if any(part in skip for part in fp.parts) or not fp.is_file():
                 continue
@@ -158,6 +171,7 @@ class SWEBenchHarness:
         python_exe: str = sys.executable,
     ) -> Dict[str, Any]:
         """Build a repo-aware test command (SymPy `bin/test` for XFAIL correctness, else `pytest`)."""
+        use_sympy_runner = "sympy" in (repo or "").lower() and (workspace / "bin" / "test").is_file()
         node_args: List[str] = []
         files: List[str] = []
         k_exprs: List[str] = []
@@ -168,11 +182,15 @@ class SWEBenchHarness:
             if "::" in t:
                 parts = t.split("::")
                 rel_file = parts[0]
-                if len(parts) == 2 and (workspace / rel_file).is_file():
-                    if rel_file not in files:
-                        files.append(rel_file)
-                    if parts[1] not in k_exprs:
-                        k_exprs.append(parts[1])
+                if use_sympy_runner:
+                    if len(parts) >= 2 and (workspace / rel_file).is_file():
+                        if rel_file not in files:
+                            files.append(rel_file)
+                        fn_k = parts[-1].split("[", 1)[0].strip()
+                        if fn_k and fn_k not in k_exprs:
+                            k_exprs.append(fn_k)
+                    elif t not in node_args:
+                        node_args.append(t)
                 else:
                     if t not in node_args:
                         node_args.append(t)
@@ -180,13 +198,14 @@ class SWEBenchHarness:
                 if t not in files:
                     files.append(t)
             else:
-                if t not in k_exprs:
-                    k_exprs.append(t)
+                k_name = t.split("[", 1)[0].strip()
+                if k_name and k_name not in k_exprs:
+                    k_exprs.append(k_name)
                 for p in workspace.rglob("*.py"):
                     if "test" not in p.name.lower():
                         continue
                     try:
-                        if f"def {t}" in p.read_text(encoding="utf-8", errors="ignore"):
+                        if f"def {k_name}" in p.read_text(encoding="utf-8", errors="ignore"):
                             rel = p.relative_to(workspace).as_posix()
                             if rel not in files:
                                 files.append(rel)
@@ -194,18 +213,71 @@ class SWEBenchHarness:
                         pass
 
         k_joined = " or ".join(k_exprs) if k_exprs else ""
-        use_sympy_runner = "sympy" in (repo or "").lower() and (workspace / "bin" / "test").is_file()
         if use_sympy_runner:
             cmd = [python_exe, "-B", "bin/test", *files]
             for expr in k_exprs:
                 cmd.extend(["-k", expr])
-            return {"runner": "sympy_bin_test", "cmd": cmd, "files": files, "k_exprs": k_exprs}
+            cmd_str = subprocess.list2cmdline(cmd) if os.name == "nt" else shlex.join(cmd)
+            return {"runner": "sympy_bin_test", "cmd": cmd, "command": cmd_str, "files": files, "k_exprs": k_exprs}
 
         pytest_args = [*node_args, *files]
         if k_joined:
             pytest_args.extend(["-k", k_joined])
         cmd = [python_exe, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", *pytest_args]
-        return {"runner": "pytest", "cmd": cmd, "files": files, "node_args": node_args, "k_expr": k_joined}
+        cmd_str = subprocess.list2cmdline(cmd) if os.name == "nt" else shlex.join(cmd)
+        return {"runner": "pytest", "cmd": cmd, "command": cmd_str, "files": files, "node_args": node_args, "k_expr": k_joined}
+
+    @staticmethod
+    def win_path_to_wsl(path: Path | str) -> str:
+        p = Path(path).resolve()
+        raw = p.as_posix()
+        if len(raw) >= 2 and raw[1] == ":":
+            drive = raw[0].lower()
+            rest = raw[2:].lstrip("/")
+            return f"/mnt/{drive}/{rest}"
+        return raw
+
+    @classmethod
+    def build_wsl_namespace_command(
+        cls,
+        workspace: Path | str,
+        shell_cmd: str,
+        *,
+        distro: str = "Ubuntu",
+        network_none: bool = True,
+        max_procs: int = 256,
+    ) -> List[str]:
+        """Build a hardened Linux kernel namespace (`CLONE_NEWNET` + `CLONE_NEWPID`) command via WSL2."""
+        wsl_ws = cls.win_path_to_wsl(workspace)
+        unshare_flags = ["--pid", "--fork", "--mount-proc"]
+        if network_none:
+            unshare_flags.insert(0, "--net")
+        inner = f"ulimit -u {int(max_procs)} 2>/dev/null || true; cd {shlex.quote(wsl_ws)} && {shell_cmd}"
+        return ["wsl", "-d", distro, "-u", "root", "--", "unshare", *unshare_flags, "bash", "-lc", inner]
+
+    @staticmethod
+    def apply_or_revert_patch(workspace: Path, patch_text: str, *, reverse: bool = False) -> bool:
+        """Apply or revert a unified diff (`instance.test_patch`) cleanly via `git apply` when possible."""
+        if not patch_text or not patch_text.strip() or not (workspace / ".git").exists():
+            return False
+        base_flags = ["git", "apply"]
+        if reverse:
+            base_flags.append("-R")
+        for extra in ([], ["--ignore-space-change", "--ignore-whitespace"]):
+            proc = subprocess.run(
+                [*base_flags, *extra, "-"],
+                cwd=str(workspace),
+                input=patch_text,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return True
+        return False
 
     @staticmethod
     def select_docker_image_for_instance(
@@ -300,9 +372,12 @@ class SWEBenchHarness:
         targets: List[str],
         *,
         use_docker: bool = False,
+        use_wsl_namespace: bool = False,
         docker_image: str = "python:3.11-slim",
         hardened_docker: bool = True,
         read_only_root: bool = False,
+        repo: str = "",
+        python_exe: str = sys.executable,
     ) -> Dict[str, Any]:
         if not targets:
             return {"ok": True, "exit_code": 0, "output": "", "backend": "none"}
@@ -327,22 +402,51 @@ class SWEBenchHarness:
                 "output": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-2000:],
                 "backend": "docker",
             }
-        proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *targets],
-            cwd=str(workspace),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=180,
-            check=False,
-        )
-        return {
-            "ok": proc.returncode == 0,
-            "exit_code": proc.returncode,
-            "output": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-2000:],
-            "backend": "host_python",
-        }
+        if use_wsl_namespace and os.name == "nt":
+            t_list = " ".join(shlex.quote(SWEBenchHarness.sanitize_pytest_target(t)) for t in targets if t.strip())
+            cmd = SWEBenchHarness.build_wsl_namespace_command(
+                workspace,
+                f"python3 -m pytest -q -p no:cacheprovider {t_list}",
+                network_none=True,
+            )
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, check=False)
+            return {
+                "ok": proc.returncode == 0,
+                "exit_code": proc.returncode,
+                "output": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-2000:],
+                "backend": "wsl_namespace",
+            }
+        if ("sympy" in (repo or "").lower() and (workspace / "bin" / "test").is_file()) or python_exe != sys.executable:
+            run_cmd = SWEBenchHarness.resolve_repo_test_command(
+                workspace, targets, repo=repo, python_exe=python_exe
+            )["cmd"]
+        else:
+            run_cmd = [python_exe, "-m", "pytest", "-q", "-p", "no:cacheprovider", *targets]
+        try:
+            proc = subprocess.run(
+                run_cmd,
+                cwd=str(workspace),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+            return {
+                "ok": proc.returncode == 0,
+                "exit_code": proc.returncode,
+                "output": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-2000:],
+                "backend": "host_python",
+            }
+        except subprocess.TimeoutExpired as exc:
+            return {
+                "ok": False,
+                "exit_code": 124,
+                "output": f"TIMEOUT after 120s: {exc}",
+                "backend": "host_python",
+            }
 
     def evaluate_instance(
         self,
@@ -351,7 +455,10 @@ class SWEBenchHarness:
         solver_fn: Callable[[Path, SWEBenchInstance], Any],
         *,
         use_docker: bool = False,
+        use_wsl_namespace: bool = False,
         docker_image: str = "python:3.11-slim",
+        python_exe: str = sys.executable,
+        apply_test_patch: bool = True,
     ) -> Dict[str, Any]:
         ws = Path(workspace).resolve()
         t0 = time.perf_counter()
@@ -361,8 +468,36 @@ class SWEBenchHarness:
 
         after = self.snapshot_files(ws)
         patch = self.compute_model_patch(before, after)
-        f2p_res = self._run_pytest_targets(ws, instance.fail_to_pass, use_docker=use_docker, docker_image=docker_image)
-        p2p_res = self._run_pytest_targets(ws, instance.pass_to_pass, use_docker=use_docker, docker_image=docker_image)
+        resolved_img = (
+            self.select_docker_image_for_instance(instance)
+            if docker_image in ("", "auto")
+            else docker_image
+        )
+        test_patch_applied = False
+        if apply_test_patch and instance.test_patch.strip():
+            test_patch_applied = self.apply_or_revert_patch(ws, instance.test_patch, reverse=False)
+        try:
+            f2p_res = self._run_pytest_targets(
+                ws,
+                instance.fail_to_pass,
+                use_docker=use_docker,
+                use_wsl_namespace=use_wsl_namespace,
+                docker_image=resolved_img,
+                repo=instance.repo,
+                python_exe=python_exe,
+            )
+            p2p_res = self._run_pytest_targets(
+                ws,
+                instance.pass_to_pass,
+                use_docker=use_docker,
+                use_wsl_namespace=use_wsl_namespace,
+                docker_image=resolved_img,
+                repo=instance.repo,
+                python_exe=python_exe,
+            )
+        finally:
+            if test_patch_applied:
+                self.apply_or_revert_patch(ws, instance.test_patch, reverse=True)
         resolved = bool(f2p_res["ok"]) and bool(p2p_res["ok"]) and bool(patch.strip())
         meta = solver_meta if isinstance(solver_meta, dict) else {}
         return {
@@ -372,6 +507,7 @@ class SWEBenchHarness:
             "resolved": resolved,
             "fail_to_pass_ok": f2p_res["ok"],
             "pass_to_pass_ok": p2p_res["ok"],
+            "test_patch_applied": test_patch_applied,
             "agent_status": meta.get("status", "UNKNOWN"),
             "turns": meta.get("turns", 0),
             "llm_calls": meta.get("llm_calls", 0),
@@ -524,15 +660,27 @@ class SWEBenchHarness:
 
             loop = AgentLoop(engine=engine, seal_guard=seal, llm=llm, skill_catalog_store=cat)
             priority_tests = self.select_priority_tests(inst, limit=4)
+            present_targets: List[str] = []
+            for pt in priority_tests:
+                if "::" in pt:
+                    rel_f, fn_part = pt.split("::", 1)
+                    fn_base = fn_part.split("[", 1)[0]
+                    fp = ws / rel_f
+                    if fp.is_file() and f"def {fn_base}" in fp.read_text(encoding="utf-8", errors="ignore"):
+                        present_targets.append(pt)
+                    elif fp.is_file() and rel_f not in present_targets:
+                        present_targets.append(rel_f)
+                elif (ws / pt).exists():
+                    present_targets.append(pt)
             v_cmd = (
-                self.resolve_repo_test_command(ws, priority_tests, repo=inst.repo).get("command")
-                if priority_tests
+                self.resolve_repo_test_command(ws, present_targets, repo=inst.repo).get("command")
+                if present_targets
                 else None
             )
             prompt = (
                 f"Fix the following repository issue for {inst.instance_id} ({inst.repo}).\n"
-                f"Fail-to-pass targets: {inst.fail_to_pass}\n"
-                f"Tip: use `glob_files` / `search` to locate symbols fast and `apply_patch` or `replace_in_file` for clean surgical edits.\n"
+                f"Relevant test module(s): {sorted({t.split('::', 1)[0] for t in present_targets}) or inst.fail_to_pass}\n"
+                f"Reproduce the bug described below with a small command via `run`, apply a clean surgical fix via `apply_patch` or `replace_in_file`, and verify the relevant tests pass before calling `finish`.\n"
                 f"Issue:\n{inst.problem_statement}\n"
             )
             if inst.hints_text:
@@ -695,10 +843,11 @@ class PublicBenchmarkSuiteAdapter:
         workspace: Path | str,
         *,
         use_docker: bool = False,
+        use_wsl_namespace: bool = False,
         docker_image: str = "python:3.11-slim",
         timeout_s: int = 120,
     ) -> Dict[str, Any]:
-        """Execute a normalized Terminal-Bench CLI task deterministically in an isolated workspace or Docker."""
+        """Execute a normalized Terminal-Bench CLI task deterministically in an isolated workspace, Docker, or WSL2 Linux namespace."""
         import shutil
 
         ws = Path(workspace).resolve()
@@ -715,6 +864,10 @@ class PublicBenchmarkSuiteAdapter:
             )
             proc = subprocess.run(full_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout_s, check=False)
             backend = "docker_hardened"
+        elif use_wsl_namespace and os.name == "nt":
+            full_cmd = SWEBenchHarness.build_wsl_namespace_command(ws, cmd_str, network_none=True)
+            proc = subprocess.run(full_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout_s, check=False)
+            backend = "wsl_namespace_hardened"
         else:
             proc = subprocess.run(
                 cmd_str,
@@ -740,6 +893,184 @@ class PublicBenchmarkSuiteAdapter:
             "llm_calls": 0,
             "cost_usd": 0.0,
         }
+
+    @classmethod
+    def run_terminal_bench_agentic(
+        cls,
+        task: Dict[str, Any],
+        workspace: Path | str,
+        *,
+        provider: str = "groq",
+        max_turns: int = 8,
+        use_docker: bool = False,
+        use_wsl_namespace: bool = False,
+        docker_image: str = "python:3.11-slim",
+        seed_fn: Optional[Callable[[Path], None]] = None,
+        llm_client: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Run a true blind agentic Terminal-Bench task: `AgentLoop` sees ONLY `prompt`, then hidden `verify_cmd` grades `ws`."""
+        from am_ua.cognition.llm_client import LLMClient
+        from am_ua.execution.agent_loop import AgentLoop
+        from am_ua.execution.durable_engine import DurableExecutionEngine
+        from am_ua.governance.seal_guard import ConstitutionSealGuard
+
+        ws = Path(workspace).resolve()
+        ws.mkdir(parents=True, exist_ok=True)
+        if seed_fn is not None:
+            seed_fn(ws)
+
+        state_dir = ws.parent / f".tb_state_{ws.name}"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        llm = llm_client or LLMClient(provider=provider)
+        loop = AgentLoop(
+            engine=DurableExecutionEngine(state_dir / "durable.db"),
+            seal_guard=ConstitutionSealGuard(),
+            llm=llm,
+        )
+        res = loop.run(
+            objective=str(task.get("prompt") or ""),
+            workspace=ws,
+            verify_cmd=None,
+            actor_provider=provider,
+            max_turns=max_turns,
+            use_judge=False,
+            enable_auto_skills=True,
+        )
+        oracle = cls.run_terminal_bench_task(
+            task,
+            ws,
+            use_docker=use_docker,
+            use_wsl_namespace=use_wsl_namespace,
+            docker_image=docker_image,
+        )
+        cost = 0.0 if provider in ("groq", "ollama", "cerebras", "sambanova", "nvidia") else float(
+            getattr(res, "estimated_cost_usd", 0.0) or 0.0
+        )
+        return {
+            **oracle,
+            "agent_status": res.status,
+            "turns": res.turns,
+            "llm_calls": res.llm_calls,
+            "cost_usd": cost,
+        }
+
+    @classmethod
+    def run_webarena_agentic(
+        cls,
+        task: Dict[str, Any],
+        workspace: Path | str,
+        *,
+        browser_factory: Callable[[bool], Any],
+        provider: str = "groq",
+        max_turns: int = 8,
+        headless: bool = True,
+        blind_vault: Optional[Any] = None,
+        llm_client: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Run a true live-DOM agentic WebArena task through `AgentLoop` (`browser_observe` -> `browser_act` -> `browser_extract`)."""
+        from am_ua.cognition.llm_client import LLMClient
+        from am_ua.execution.agent_loop import AgentLoop
+        from am_ua.execution.durable_engine import DurableExecutionEngine
+        from am_ua.governance.seal_guard import ConstitutionSealGuard
+
+        url = str(task.get("start_url") or "").strip()
+        if not url:
+            return {"ok": False, "error": "Missing start_url for webarena task", "llm_calls": 0, "cost_usd": 0.0}
+        expected = [str(k).lower() for k in (task.get("expected_keywords") or []) if str(k).strip()]
+
+        ws = Path(workspace).resolve()
+        ws.mkdir(parents=True, exist_ok=True)
+        state_dir = ws.parent / f".wa_state_{ws.name}"
+        state_dir.mkdir(parents=True, exist_ok=True)
+
+        extract_selector = str((task.get("metadata") or {}).get("extract_selector") or "body")
+        shared_browser_holder: Dict[str, Any] = {"instance": None, "actions": 0, "final_extract": None}
+
+        def _counting_factory(h: bool = headless) -> Any:
+            if shared_browser_holder["instance"] is None:
+                raw_br = browser_factory(h)
+
+                class _BrowserProxy:
+                    def __init__(self, inner: Any) -> None:
+                        self._inner = inner
+
+                    def observe(self, *a: Any, **kw: Any) -> Any:
+                        return self._inner.observe(*a, **kw)
+
+                    def act(self, *a: Any, **kw: Any) -> Any:
+                        shared_browser_holder["actions"] += 1
+                        return self._inner.act(*a, **kw)
+
+                    def extract(self, *a: Any, **kw: Any) -> Any:
+                        return self._inner.extract(*a, **kw)
+
+                    def close(self) -> None:
+                        try:
+                            snap = self._inner.extract(selector=extract_selector)
+                            if isinstance(snap, dict) and snap.get("ok"):
+                                shared_browser_holder["final_extract"] = snap
+                        except Exception:
+                            pass
+                        self._inner.close()
+
+                    def __getattr__(self, item: str) -> Any:
+                        return getattr(self._inner, item)
+
+                shared_browser_holder["instance"] = _BrowserProxy(raw_br)
+            return shared_browser_holder["instance"]
+
+        try:
+            llm = llm_client or LLMClient(provider=provider)
+            events: List[Dict[str, Any]] = []
+            loop = AgentLoop(
+                engine=DurableExecutionEngine(state_dir / "durable.db"),
+                seal_guard=ConstitutionSealGuard(),
+                llm=llm,
+                browser_factory=_counting_factory,
+                blind_vault=blind_vault,
+                on_event=events.append,
+            )
+            prompt = (
+                f"Open URL `{url}` using `browser_observe` (skip `list_dir` since workspace is empty), "
+                f"perform the required interactive actions with `browser_act`, "
+                f"and verify the resulting page state with `browser_extract` before calling `finish`.\n"
+                f"Task instruction: {task.get('prompt') or ''}"
+            )
+            res = loop.run(
+                objective=prompt,
+                workspace=ws,
+                verify_cmd=None,
+                actor_provider=provider,
+                max_turns=max_turns,
+                use_judge=False,
+                enable_auto_skills=False,
+            )
+            ext = shared_browser_holder.get("final_extract")
+            if not isinstance(ext, dict):
+                br = _counting_factory(headless)
+                ext = br.extract(selector=extract_selector)
+            combined_low = (json.dumps(ext, ensure_ascii=False) + "\n" + str(res.final_summary or "")).lower()
+            kw_ok = all(k in combined_low for k in expected)
+            cost = 0.0 if provider in ("groq", "ollama", "cerebras", "sambanova", "nvidia") else float(
+                getattr(res, "estimated_cost_usd", 0.0) or 0.0
+            )
+            return {
+                "ok": bool(ext.get("ok", True)) and kw_ok and shared_browser_holder["actions"] >= int((task.get("metadata") or {}).get("min_actions", 1)),
+                "url": url,
+                "actions_executed": shared_browser_holder["actions"],
+                "keywords_matched": kw_ok,
+                "agent_status": res.status,
+                "turns": res.turns,
+                "llm_calls": res.llm_calls,
+                "backend": "agentic_cdp_browser",
+                "cost_usd": cost,
+            }
+        finally:
+            if shared_browser_holder["instance"] is not None:
+                try:
+                    shared_browser_holder["instance"].close()
+                except Exception:
+                    pass
 
     @classmethod
     def run_webarena_task(

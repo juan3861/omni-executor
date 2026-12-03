@@ -1,0 +1,79 @@
+{
+  "schema": "omni_executor_v151_webarena_agentic/v1",
+  "timestamp_utc": "2026-12-03T18:38:11Z",
+  "suite": "webarena_agentic",
+  "browser_backend": "AgentLoop + CDPIndexedBrowser(headless=True)",
+  "total": 5,
+  "passed": 5,
+  "pass_rate": 1.0,
+  "total_actions_executed": 11,
+  "total_llm_calls": 29,
+  "cost_usd": 0.0,
+  "results": [
+    {
+      "ok": true,
+      "url": "file:///F:/AetherMind_Temp/v151_audited_benchmarks/wa_pages/wa01.html",
+      "actions_executed": 3,
+      "keywords_matched": true,
+      "agent_status": "COMPLETED_UNVERIFIED",
+      "turns": 5,
+      "llm_calls": 5,
+      "backend": "agentic_cdp_browser",
+      "cost_usd": 0.0,
+      "task_id": "wa-01-ticket-approval",
+      "elapsed_s": 14.25
+    },
+    {
+      "ok": true,
+      "url": "file:///F:/AetherMind_Temp/v151_audited_benchmarks/wa_pages/wa02.html",
+      "actions_executed": 2,
+      "keywords_matched": true,
+      "agent_status": "COMPLETED_UNVERIFIED",
+      "turns": 6,
+      "llm_calls": 6,
+      "backend": "agentic_cdp_browser",
+      "cost_usd": 0.0,
+      "task_id": "wa-02-sku-lookup",
+      "elapsed_s": 14.47
+    },
+    {
+      "ok": true,
+      "url": "file:///F:/AetherMind_Temp/v151_audited_benchmarks/wa_pages/wa03.html",
+      "actions_executed": 2,
+      "keywords_matched": true,
+      "agent_status": "COMPLETED_UNVERIFIED",
+      "turns": 6,
+      "llm_calls": 6,
+      "backend": "agentic_cdp_browser",
+      "cost_usd": 0.0,
+      "task_id": "wa-03-mfa-policy",
+      "elapsed_s": 14.12
+    },
+    {
+      "ok": true,
+      "url": "file:///F:/AetherMind_Temp/v151_audited_benchmarks/wa_pages/wa04.html",
+      "actions_executed": 2,
+      "keywords_matched": true,
+      "agent_status": "COMPLETED_UNVERIFIED",
+      "turns": 5,
+      "llm_calls": 5,
+      "backend": "agentic_cdp_browser",
+      "cost_usd": 0.0,
+      "task_id": "wa-04-refund-workflow",
+      "elapsed_s": 10.52
+    },
+    {
+      "ok": true,
+      "url": "file:///F:/AetherMind_Temp/v151_audited_benchmarks/wa_pages/wa05.html",
+      "actions_executed": 2,
+      "keywords_matched": true,
+      "agent_status": "COMPLETED_UNVERIFIED",
+      "turns": 7,
+      "llm_calls": 7,
+      "backend": "agentic_cdp_browser",
+      "cost_usd": 0.0,
+      "task_id": "wa-05-incident-ack",
+      "elapsed_s": 19.55
+    }
+  ]
+}

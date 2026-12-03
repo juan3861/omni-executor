@@ -30,10 +30,10 @@
 - `ui [--port 8765]`: Localhost Web Mission Control dashboard streaming AG-UI SSE events with live on-demand vs fixed USD budget toggle.
 - `chat [--yolo]`: Interactive streaming TUI console with `[y/n/a/e]` diff approval and dynamic slash commands (`/cost`, `/budget`, `/playbook`, `/rails`, `/shield`, `/skills`, `/commands`, `/use`, plus catalog commands).
 - `det list|run|list-playbooks|run-playbook`: Programmable 220-rail zero-token matrix and 18 pre-fixed parametric playbooks (`Code`/`Windows`/`Browser`/`Docker`) with safe variable binding.
-- `swebench validate-predictions|run`: On-demand SWE-bench dataset loader, Docker Linux runtime routing (`python:2.7-slim`/`3.9-slim`/`3.11-slim`), Terminal-Bench/WebArena adapters, & predictions validator.
+- `swebench validate-predictions|run`: On-demand SWE-bench dataset loader, strict post-solver `test_patch` apply/revert evaluator (`apply_test_patch=True`), Docker Linux runtime routing (`python:2.7-slim`/`3.9-slim`/`3.11-slim`) + WSL2 namespace isolation (`CLONE_NEWNET`/`CLONE_NEWPID`), blind agentic `Terminal-Bench` & `WebArena` (`CDPIndexedBrowser`) runners, & predictions validator (v15.1.0).
 - `fleet`: Run v5.4+ HyperFleet high-density concurrent multi-agent coordinator.
 - `lsp diagnostics|definition|references|hover`: Real JSON-RPC 2.0 stdio `PersistentLSPClient` (`basedpyright-langserver`/`pyright-langserver`) with deterministic typecheck & AST fallback.
-- `daemon enqueue|stats|claim|drain|serve`: Always-on SQLite WAL background task queue, `DurableDaemonWorker` (crash-lease recovery + Record-and-Replay), and `AlwaysOnGatewayService` multi-channel loop (v15.0).
+- `daemon enqueue|stats|claim|drain|serve`: Always-on SQLite WAL background task queue (`BEGIN IMMEDIATE` concurrency lock), `DurableDaemonWorker` (crash-lease recovery + Record-and-Replay), and `AlwaysOnGatewayService` multi-channel loop with `OutboundIdempotencyLedger` (`exactly-once` delivery across crashes) (v15.1.0).
 - `doctor`: Multi-organ readiness, SQLite-WAL single state owner, SHA-256 constitutional seal, and host headroom.
 - `shield [target]`: Static security & SAST scanner (`Grade A`–`F` across 15 rules).
 - `mission "<objective>"`: Autonomous coding/browser/desktop execution verified against `--verify` (`--workflow react|sparc|hierarchical`, `--role`, `--best-of-n`, `--wheel-timeout`, `--agui-port`).

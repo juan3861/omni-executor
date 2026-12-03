@@ -640,6 +640,10 @@ The repository bundles a sealed real-LLM evaluation suite (`eval/am_bench/`) whe
 
 | Check | Observed Result | Proof Artifact / Command |
 | :--- | :--- | :--- |
+| Public `SWE-bench_Verified` strict audited batch (`v15.1.0`, post-solver `test_patch` apply/revert, 15 instances across `flask`, `pytest`, `requests`, `sympy`) | **8 / 15 resolved (`53.3%`, `$0.00` free-tier pool; 11 / 15 `FAIL_TO_PASS` fixed)** | [`.proof/swebench_verified_v151_audited.json`](.proof/swebench_verified_v151_audited.json) · [`.proof/swebench_v151_predictions.json`](.proof/swebench_v151_predictions.json) |
+| Live Blind Agentic `Terminal-Bench` (`v15.1.0`, `AgentLoop` + WSL2 `CLONE_NEWNET`/`CLONE_NEWPID` oracle) | **10 / 10 passed (`100.0%`, `$0.00`)** | [`.proof/terminal_bench_v151_agentic_live.json`](.proof/terminal_bench_v151_agentic_live.json) |
+| Live Interactive Agentic `WebArena` (`v15.1.0`, `AgentLoop` + `CDPIndexedBrowser` headless Chromium on JS apps) | **5 / 5 passed (`100.0%`, `$0.00`)** | [`.proof/webarena_v151_agentic_live.json`](.proof/webarena_v151_agentic_live.json) |
+| Severe-Failure Resilience Qualification (`v15.1.0`, cascading 503/429 blackout + truncated JSON repair, worker crash/lease + `OutboundIdempotencyLedger`, 12-thread SQLite WAL, atomic patch rollback, post-sync tampered skill block, timeout + net namespace) | **6 / 6 chambers passed (`100.0%`)** | [`.proof/severe_resilience_v151_proof.json`](.proof/severe_resilience_v151_proof.json) ([`test_v151_audited_resilience.py`](tests/test_v151_audited_resilience.py)) |
 | Public `SWE-bench_Verified` diverse live batch v7 (`pallets/flask`, `sympy/sympy`, `pytest-dev/pytest`, `psf/requests`, `pylint-dev/pylint`) | **9 / 12 resolved (`75.0%`, `$0.00` free-tier pool)** | `.proof/swebench_verified_live_batch_12.json` ([`test_v130_industrial_tier1.py`](tests/test_v130_industrial_tier1.py)) |
 | Public `SWE-bench_Verified` live pilot v4 (`pallets__flask-5014`, `pytest-dev__pytest-10051`, `sympy__sympy-11618`) | **3 / 3 resolved (`100.0%`, `$0.00` free-tier pool)** | `.proof/swebench_verified_live_pilot_3.json` ([`test_v120_openjarvis_supremacy.py`](tests/test_v120_openjarvis_supremacy.py)) |
 | Code tasks v5.2.0 (`eval/am_bench`, 15-task baseline) | 13 / 15 passed (`86.7%`) | [`am_bench_v52_tier1_20261121_034816.json`](.proof/am_bench_v52_tier1_20261121_034816.json) |
@@ -657,6 +661,7 @@ The repository bundles a sealed real-LLM evaluation suite (`eval/am_bench/`) whe
 - **Indicative efficiency comparisons:** Observed token/wall-time reductions (~`-38.7%` tokens, ~`-42.6%` wall clock) reflect single runs on free-tier providers across separate sessions rather than controlled A/B trials.
 - **Unverified browser completions inside loop:** Browser tasks that omit `--verify` report `COMPLETED_UNVERIFIED` from the loop and are graded afterwards by hidden tests.
 - **Ecosystem parity audit:** [`top100_github_parity_audit.json`](.proof/top100_github_parity_audit.json) measures structural module and keyword parity across reference harnesses, not feature-by-feature runtime quality.
+- **v15.1.0 audited SWE-bench caveats:** Inside `.proof/swebench_verified_v151_audited.json` (`8/15` resolved under strict post-solver `test_patch` apply/revert on Windows + Python 3.9 venvs), `pytest-dev__pytest-5809` passed both `FAIL_TO_PASS` and `PASS_TO_PASS` with `test_patch_applied=false`, and `3` additional fixes (`pytest-dev__pytest-5262`, `psf__requests-1921`, `psf__requests-2931`) passed `FAIL_TO_PASS` (`11/15`) while failing legacy host `PASS_TO_PASS` checks without a Linux Docker Py2.7/legacy container.
 
 ---
 
@@ -676,7 +681,7 @@ The repository bundles a sealed real-LLM evaluation suite (`eval/am_bench/`) whe
 omni-executor/
 ├── Dockerfile                              # Network-isolated container distribution
 ├── omni-executor.cmd                       # CLI wrapper entry point (Windows)
-├── pyproject.toml                          # Package metadata + console scripts `omni-executor`/`omni` (v15.0.0)
+├── pyproject.toml                          # Package metadata + console scripts `omni-executor`/`omni` (v15.1.0)
 ├── llms.txt                                # Machine-readable AI discovery index
 ├── LICENSE                                 # MIT License
 ├── CONTRIBUTING.md                         # Development, testing & extension guide

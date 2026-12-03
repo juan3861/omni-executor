@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -148,6 +149,29 @@ class HermeticSandboxBridge:
             if not self.is_installed():
                 return {"ok": False, "error": "Hermetic MicroVM Sandbox is not installed in vendor/hermetic_sandbox"}
             return {"ok": False, "error": "Hermetic MicroVM runtime (WSL2 / /dev/shm) is not ready on this host"}
+        if workspace is not None and os.name == "nt" and shutil.which("wsl"):
+            from am_ua.execution.swebench_harness import SWEBenchHarness
+
+            ws_p = Path(workspace).resolve()
+            wsl_cmd = SWEBenchHarness.build_wsl_namespace_command(ws_p, command, network_none=True)
+            t0_w = time.perf_counter()
+            proc = subprocess.run(
+                wsl_cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=max(10, int(timeout_s)),
+                check=False,
+            )
+            out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+            return {
+                "ok": proc.returncode == 0,
+                "exit_code": proc.returncode,
+                "output": out,
+                "elapsed_ms": round((time.perf_counter() - t0_w) * 1000, 2),
+                "sandbox": "wsl_namespace_hermetic",
+            }
         Sandbox = self._load_sandbox_cls()
         with Sandbox(template="base", timeout=max(5, int(timeout_s)), memory_mb=memory_mb) as sb:
             res = sb.commands.run(command, timeout=max(5, int(timeout_s)))
