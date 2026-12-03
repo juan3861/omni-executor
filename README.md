@@ -676,7 +676,7 @@ The repository bundles a sealed real-LLM evaluation suite (`eval/am_bench/`) whe
 omni-executor/
 ├── Dockerfile                              # Network-isolated container distribution
 ├── omni-executor.cmd                       # CLI wrapper entry point (Windows)
-├── pyproject.toml                          # Package metadata + console scripts `omni-executor`/`omni` (v14.0.0)
+├── pyproject.toml                          # Package metadata + console scripts `omni-executor`/`omni` (v15.0.0)
 ├── llms.txt                                # Machine-readable AI discovery index
 ├── LICENSE                                 # MIT License
 ├── CONTRIBUTING.md                         # Development, testing & extension guide

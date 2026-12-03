@@ -387,7 +387,11 @@ class AetherMindUniversalAgent:
 
     def __init__(self, data_dir: Optional[Path | str] = None) -> None:
         self.root = Path(PROJECT_ROOT).resolve()
-        self.data_dir = Path(data_dir or (self.root / "data")).resolve()
+        candidate_data = Path(data_dir).resolve() if data_dir is not None else (self.root / "data").resolve()
+        # Prevent callers passing PROJECT_ROOT from littering .db/.bin artifacts in the repo root.
+        if candidate_data == self.root:
+            candidate_data = (self.root / "data").resolve()
+        self.data_dir = candidate_data
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
         # 1. Governance & Safety

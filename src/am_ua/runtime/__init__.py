@@ -10,6 +10,13 @@ from .enhancers import (
     SymbolicPreLLMBypass,
     SynapseContextBracketEngine,
 )
+from .always_on_gateway import (
+    AlwaysOnGatewayService,
+    ChannelOutboundAdapter,
+    OutboxLedgerAdapter,
+    TelegramOutboundAdapter,
+    WebhookOutboundAdapter,
+)
 from .daemon_queue import DurableDaemonQueue
 from .daemon_worker import DurableDaemonWorker
 from .scheduler_receipts import (
@@ -23,10 +30,15 @@ from .omh_wiring import (
 )
 
 __all__ = [
+    "AlwaysOnGatewayService",
     "AmortizedContextCondenser",
+    "ChannelOutboundAdapter",
     "ContextBracket",
     "DurableDaemonQueue",
     "DurableDaemonWorker",
+    "OutboxLedgerAdapter",
+    "TelegramOutboundAdapter",
+    "WebhookOutboundAdapter",
     "NaturalScheduleParser",
     "ParsedSchedule",
     "RecurringScheduleStore",

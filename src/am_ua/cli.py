@@ -159,14 +159,17 @@ def main(argv: list[str] | None = None) -> int:
     p_lsp.add_argument("--typecheck", action="store_true", help="Include basedpyright/pyright/mypy typecheck diagnostics")
     p_lsp.add_argument("--external", action="store_true", help="Prefer external stdio LSP server handshake")
 
-    p_daemon = sub.add_parser("daemon", help="Always-on durable SQLite WAL task, webhook queue & worker (v13.0)")
-    p_daemon.add_argument("action", choices=["enqueue", "stats", "claim", "run-once", "recover", "drain"], help="Daemon queue action")
+    p_daemon = sub.add_parser("daemon", help="Always-on durable SQLite WAL task, webhook queue & worker (v15.0)")
+    p_daemon.add_argument("action", choices=["enqueue", "stats", "claim", "run-once", "recover", "drain", "serve"], help="Daemon queue action")
     p_daemon.add_argument("--objective", default="", help="Objective for enqueue")
     p_daemon.add_argument("--workspace", default=str(ROOT), help="Workspace path")
     p_daemon.add_argument("--priority", type=int, default=50)
     p_daemon.add_argument("--worker-id", default="cli-worker")
     p_daemon.add_argument("--db", default="", help="Optional custom SQLite DB path")
     p_daemon.add_argument("--max-tasks", type=int, default=10, help="Max tasks for 'drain'")
+    p_daemon.add_argument("--poll-interval", type=float, default=1.0, help="Poll interval in seconds for 'serve'")
+    p_daemon.add_argument("--max-cycles", type=int, default=None, help="Optional cycle limit for 'serve'")
+    p_daemon.add_argument("--webhook-url", default="", help="Optional outbound webhook URL for 'serve'")
 
     p_pr = sub.add_parser("pr", help="Governed GitHub PR & CI bridge via gh CLI (v13.0)")
     p_pr.add_argument("action", choices=["audit", "create", "check"], help="PR bridge action")
@@ -300,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
         from am_ua.ui.tui import OmniTUI
 
         tui = OmniTUI(args.workspace, auto_approve=args.yolo)
+        tui.mission_fn = lambda obj: tui.run_with_live_loop(obj)
         return tui.run_repl()
     if args.cmd == "fleet":
         from am_ua.execution.subagent_bus import SubAgentSessionBus
@@ -423,6 +427,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "drain":
             worker = DurableDaemonWorker(q, worker_id=args.worker_id)
             res = worker.run_until_empty(max_tasks=int(getattr(args, "max_tasks", 10)))
+            print(json.dumps(res, indent=2, default=str))
+            return 0 if res.get("ok") else 1
+        if args.action == "serve":
+            from am_ua.runtime.always_on_gateway import AlwaysOnGatewayService, WebhookOutboundAdapter
+
+            adapters = {}
+            if getattr(args, "webhook_url", ""):
+                adapters["webhook"] = WebhookOutboundAdapter(args.webhook_url)
+            svc = AlwaysOnGatewayService(db_dir=db_p.parent, worker_id=args.worker_id, adapters=adapters)
+            res = svc.serve_forever(
+                poll_interval_s=float(getattr(args, "poll_interval", 1.0)),
+                max_cycles=getattr(args, "max_cycles", None),
+            )
             print(json.dumps(res, indent=2, default=str))
             return 0 if res.get("ok") else 1
         if args.action == "recover":

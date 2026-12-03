@@ -357,13 +357,14 @@ class SWEBenchHarness:
         t0 = time.perf_counter()
         before = self.snapshot_files(ws)
 
-        solver_fn(ws, instance)
+        solver_meta = solver_fn(ws, instance)
 
         after = self.snapshot_files(ws)
         patch = self.compute_model_patch(before, after)
         f2p_res = self._run_pytest_targets(ws, instance.fail_to_pass, use_docker=use_docker, docker_image=docker_image)
         p2p_res = self._run_pytest_targets(ws, instance.pass_to_pass, use_docker=use_docker, docker_image=docker_image)
         resolved = bool(f2p_res["ok"]) and bool(p2p_res["ok"]) and bool(patch.strip())
+        meta = solver_meta if isinstance(solver_meta, dict) else {}
         return {
             "instance_id": instance.instance_id,
             "model_name_or_path": self.model_name,
@@ -371,6 +372,9 @@ class SWEBenchHarness:
             "resolved": resolved,
             "fail_to_pass_ok": f2p_res["ok"],
             "pass_to_pass_ok": p2p_res["ok"],
+            "agent_status": meta.get("status", "UNKNOWN"),
+            "turns": meta.get("turns", 0),
+            "llm_calls": meta.get("llm_calls", 0),
             "eval_backend": f2p_res.get("backend", "host_python"),
             "elapsed_s": round(time.perf_counter() - t0, 2),
         }
@@ -510,10 +514,25 @@ class SWEBenchHarness:
                 provider=prov_key,
                 model_map={prov_key: free_model} if prov_key in self.FREE_TIER_MODELS else None,
             )
-            loop = AgentLoop(engine=engine, seal_guard=seal, llm=llm)
+            from am_ua.execution.trusted_skill_hub import TrustedSkillCatalog
+
+            state_dir = ws / ".am_swe_state"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            cat = TrustedSkillCatalog(state_dir / "skills.db")
+            if cat.counts_fast().get("skills", 0) == 0 and cat.bundle_path.is_file():
+                cat.sync_sources(sources=[], include_portable_bundle=True)
+
+            loop = AgentLoop(engine=engine, seal_guard=seal, llm=llm, skill_catalog_store=cat)
+            priority_tests = self.select_priority_tests(inst, limit=4)
+            v_cmd = (
+                self.resolve_repo_test_command(ws, priority_tests, repo=inst.repo).get("command")
+                if priority_tests
+                else None
+            )
             prompt = (
                 f"Fix the following repository issue for {inst.instance_id} ({inst.repo}).\n"
                 f"Fail-to-pass targets: {inst.fail_to_pass}\n"
+                f"Tip: use `glob_files` / `search` to locate symbols fast and `apply_patch` or `replace_in_file` for clean surgical edits.\n"
                 f"Issue:\n{inst.problem_statement}\n"
             )
             if inst.hints_text:
@@ -521,15 +540,17 @@ class SWEBenchHarness:
             res = loop.run(
                 objective=prompt,
                 workspace=ws,
+                verify_cmd=v_cmd,
                 actor_provider=prov_key,
                 max_turns=max_turns,
                 use_judge=False,
+                enable_auto_skills=True,
             )
             est_cost = 0.0 if prov_key in ("groq", "ollama") or free_model.endswith(":free") else float(
                 getattr(res, "estimated_cost_usd", 0.0) or 0.0
             )
             total_cost_usd += est_cost
-            return {"status": res.status, "turns": res.turns, "estimated_cost_usd": est_cost}
+            return {"status": res.status, "turns": res.turns, "estimated_cost_usd": est_cost, "llm_calls": res.llm_calls}
 
         active_solver = solver_fn or _default_llm_solver
 
@@ -556,6 +577,19 @@ class SWEBenchHarness:
 
         resolved_count = sum(1 for r in results if r.get("resolved"))
         total = len(results)
+        taxonomy: Dict[str, int] = {"BUDGET_EXHAUSTED": 0, "NO_PATCH": 0, "TEST_FAIL": 0, "ENV_ERROR": 0}
+        for r in results:
+            if r.get("resolved"):
+                continue
+            st = str(r.get("agent_status") or "").upper()
+            if "BUDGET" in st:
+                taxonomy["BUDGET_EXHAUSTED"] += 1
+            elif not str(r.get("model_patch") or "").strip():
+                taxonomy["NO_PATCH"] += 1
+            elif "ABORT" in st or "ERROR" in st:
+                taxonomy["ENV_ERROR"] += 1
+            else:
+                taxonomy["TEST_FAIL"] += 1
         pred_file = str(self.export_predictions(results, out_predictions)) if out_predictions else None
         return {
             "ok": not aborted_by_budget,
@@ -569,6 +603,7 @@ class SWEBenchHarness:
             "evaluated": total,
             "resolved": resolved_count,
             "resolve_rate": round(resolved_count / max(1, total), 4),
+            "failure_taxonomy": taxonomy,
             "predictions_path": pred_file,
             "results": results,
         }

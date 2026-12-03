@@ -33,7 +33,7 @@
 - `swebench validate-predictions|run`: On-demand SWE-bench dataset loader, Docker Linux runtime routing (`python:2.7-slim`/`3.9-slim`/`3.11-slim`), Terminal-Bench/WebArena adapters, & predictions validator.
 - `fleet`: Run v5.4+ HyperFleet high-density concurrent multi-agent coordinator.
 - `lsp diagnostics|definition|references|hover`: Real JSON-RPC 2.0 stdio `PersistentLSPClient` (`basedpyright-langserver`/`pyright-langserver`) with deterministic typecheck & AST fallback.
-- `daemon enqueue|stats|claim|drain`: Always-on SQLite WAL background task queue & `DurableDaemonWorker` (crash-lease recovery + Record-and-Replay).
+- `daemon enqueue|stats|claim|drain|serve`: Always-on SQLite WAL background task queue, `DurableDaemonWorker` (crash-lease recovery + Record-and-Replay), and `AlwaysOnGatewayService` multi-channel loop (v15.0).
 - `doctor`: Multi-organ readiness, SQLite-WAL single state owner, SHA-256 constitutional seal, and host headroom.
 - `shield [target]`: Static security & SAST scanner (`Grade A`–`F` across 15 rules).
 - `mission "<objective>"`: Autonomous coding/browser/desktop execution verified against `--verify` (`--workflow react|sparc|hierarchical`, `--role`, `--best-of-n`, `--wheel-timeout`, `--agui-port`).

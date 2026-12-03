@@ -36,6 +36,41 @@ class OmniTUI:
         self.mission_fn = mission_fn
         self.skill_catalog = skill_catalog or TrustedSkillCatalog()
         self.history: List[Dict[str, str]] = []
+        self.streamed_events: List[Dict[str, Any]] = []
+
+    def stream_event(self, event: Dict[str, Any]) -> None:
+        """Render and record live AgentLoop streaming events in the terminal."""
+        self.streamed_events.append(dict(event))
+        turn = event.get("turn", "?")
+        tool = event.get("tool") or event.get("name") or event.get("kind", "event")
+        thought = str(event.get("thought") or "")[:120]
+        print(f"  [turn {turn}] {tool}: {thought}", flush=True)
+
+    def make_confirm_mutation(self, *, input_fn: Callable[[str], str] = input) -> Callable[[str, Dict[str, Any]], bool]:
+        """Build an interactive `[y/n/a/e]` mutation callback wired directly into `AgentLoop`."""
+        def _confirm(tool_name: str, args: Dict[str, Any]) -> bool:
+            if self.auto_approve:
+                return True
+            target = str(args.get("path") or args.get("file") or args.get("command") or tool_name)
+            preview = str(args.get("new") or args.get("content") or args.get("patch") or args.get("operations") or args.get("command") or "")
+            ans = self.confirm_diff(f"{tool_name} -> {target}", preview, input_fn=input_fn)
+            return ans == "y"
+        return _confirm
+
+    @staticmethod
+    def make_question_handler(*, input_fn: Callable[[str], str] = input) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
+        """Build an interactive terminal prompt handler for `WorkspaceTools.ask_user`."""
+        def _ask(payload: Dict[str, Any]) -> Dict[str, Any]:
+            q = str(payload.get("question") or "")
+            opts = list(payload.get("options") or [])
+            print(f"\n[Agent Question] {q}")
+            for i, opt in enumerate(opts, 1):
+                print(f"  {i}. {opt}")
+            ans = input_fn("Your choice/answer: ").strip()
+            if ans.isdigit() and 1 <= int(ans) <= len(opts):
+                return {"selected": opts[int(ans) - 1], "raw": ans}
+            return {"selected": ans, "raw": ans}
+        return _ask
 
     def confirm_diff(self, file_path: str, diff_preview: str, *, input_fn: Callable[[str], str] = input) -> str:
         """Render diff preview and prompt `[y/n/a/e]` unless `--yolo` (`auto_approve`) is enabled."""
@@ -138,6 +173,25 @@ class OmniTUI:
             self.history.append({"role": "assistant", "content": str(res.get("final_summary") or res.get("status") or "done")})
             return {"ok": bool(res.get("ok", True)), "action": "mission", "result": res}
         return {"ok": True, "action": "prompt_queued", "prompt": cmd}
+
+    def run_with_live_loop(self, objective: str, *, max_turns: int = 20, input_fn: Callable[[str], str] = input) -> Dict[str, Any]:
+        """Run a live `AgentLoop` mission wired to interactive streaming, diff approval, and `ask_user`."""
+        from am_ua.execution.agent_loop import AgentLoop
+        from am_ua.execution.durable_engine import DurableExecutionEngine
+        from am_ua.governance.seal_guard import ConstitutionSealGuard
+
+        state_dir = self.ws / ".am_tui_state"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        loop = AgentLoop(
+            engine=DurableExecutionEngine(state_dir / "durable.db"),
+            seal_guard=ConstitutionSealGuard(),
+            on_event=self.stream_event,
+            skill_catalog_store=self.skill_catalog,
+            confirm_mutation_fn=self.make_confirm_mutation(input_fn=input_fn),
+            question_handler=self.make_question_handler(input_fn=input_fn),
+        )
+        res = loop.run(objective=objective, workspace=self.ws, max_turns=max_turns, use_judge=False)
+        return {"ok": res.status.startswith("VERIFIED") or res.status == "COMPLETED_UNVERIFIED", "status": res.status, "final_summary": res.final_summary}
 
     def run_repl(self, *, input_fn: Callable[[str], str] = input) -> int:
         print(f"OmniExecutor TUI ({self.ws}) — type /help or /exit")

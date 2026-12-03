@@ -254,6 +254,7 @@ class AgentLoop:
         schedule_store: Optional[Any] = None,
         question_handler: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
         skill_catalog_store: Optional[Any] = None,
+        confirm_mutation_fn: Optional[Callable[[str, Dict[str, Any]], bool]] = None,
     ) -> None:
         self.engine = engine
         self.seal_guard = seal_guard
@@ -280,6 +281,7 @@ class AgentLoop:
         self.schedule_store = schedule_store
         self.question_handler = question_handler
         self.skill_catalog_store = skill_catalog_store
+        self.confirm_mutation_fn = confirm_mutation_fn
         self.subagent_bus = subagent_bus or SubAgentSessionBus()
         self.mcp_hub = mcp_hub or MCPFederationHub()
         self._active: Optional[WorkspaceTools] = None
@@ -525,6 +527,7 @@ class AgentLoop:
         reasoning_effort: Optional[str] = None,
         parallel_read_workers: int = 6,
         enable_memory_prefetch: bool = True,
+        enable_auto_skills: bool = True,
         ace_context_rules: Optional[str] = None,
         allow_frontier: bool = False,
         enable_intent_authority: bool = True,
@@ -751,6 +754,16 @@ class AgentLoop:
                     task += f"{triad_ctx}\n"
             except Exception:
                 pass
+        if enable_auto_skills and execution_mode.strip().lower() != "plan":
+            auto_sk_block, auto_sk_slugs = self._build_turn0_skill_hints(
+                self.skill_catalog_store,
+                objective,
+                max_chars=1500,
+            )
+            if auto_sk_block:
+                task += f"{auto_sk_block}\n"
+                bus.emit(AGUIEventType.CUSTOM, name="AUTO_SKILL_INJECTED", skills=auto_sk_slugs)
+                self._emit({"turn": 0, "kind": "custom", "name": "AUTO_SKILL_INJECTED", "tool": "auto_skill", "thought": f"Injected: {auto_sk_slugs}", "skills": auto_sk_slugs})
 
         if mcp_routing and not native_tools_active:
             mounted_list = ", ".join(sorted(mcp_routing.keys())[:20])
@@ -1445,6 +1458,12 @@ class AgentLoop:
                                 ok, obs = False, auth_blocked_payload
                             elif not pre_dec.allowed:
                                 ok, obs = False, {"error": pre_dec.reason, "blocked_by_hook": True}
+                            elif (
+                                self.confirm_mutation_fn is not None
+                                and self.TOOL_EFFECTS.get(tool) == EffectClass.COMPENSATABLE_MUTATION
+                                and not self.confirm_mutation_fn(tool, call_args)
+                            ):
+                                ok, obs = False, {"ok": False, "declined_by_user": True, "error": f"Interactive operator declined '{tool}'"}
                             else:
                                 cache_key: Optional[str] = None
                                 if tool in ("read_file", "search", "repo_map"):
@@ -1503,7 +1522,7 @@ class AgentLoop:
                                         edited_paths = [
                                             str((e.get("args") or {}).get("path", ""))
                                             for e in tool_log
-                                            if bool(e.get("ok")) and e.get("tool") in ("write_file", "replace_in_file")
+                                            if bool(e.get("ok")) and e.get("tool") in ("write_file", "replace_in_file", "apply_patch")
                                         ]
                                         if edited_paths:
                                             tb_lock = self._extract_post_edit_traceback_lock(out_txt, edited_paths)
@@ -1817,6 +1836,45 @@ class AgentLoop:
             "implement the missing symbol(s) cleanly in the target module via replace_in_file, and re-run verification.]"
         )
 
+    @staticmethod
+    def _build_turn0_skill_hints(
+        skill_catalog_store: Any,
+        objective: str,
+        *,
+        max_chars: int = 1500,
+    ) -> Tuple[str, List[str]]:
+        """Auto-inject top 1-2 SHA-256-verified TIER_1_OFFICIAL skill excerpts at Turn 0 without slow scans."""
+        if skill_catalog_store is None or not (objective or "").strip():
+            return "", []
+        try:
+            if hasattr(skill_catalog_store, "counts_fast"):
+                cnts = skill_catalog_store.counts_fast()
+                if (cnts.get("skills", 0) + cnts.get("commands", 0)) == 0:
+                    return "", []
+            hits = skill_catalog_store.search(objective, kind="skill", tier="TIER_1_OFFICIAL", limit=2)
+            if not hits:
+                return "", []
+            parts: List[str] = ["[AUTO-SKILL HINTS (TIER_1_OFFICIAL, SHA-256 VERIFIED)]"]
+            used_slugs: List[str] = []
+            budget = max(400, int(max_chars))
+            for hit in hits[:2]:
+                loaded = skill_catalog_store.load_item(hit["slug"], kind="skill", max_chars=900)
+                if not loaded.get("ok") or not loaded.get("sha256_verified"):
+                    continue
+                excerpt = str(loaded.get("instructions") or "").strip()[:650]
+                if not excerpt:
+                    continue
+                entry = f"--- {loaded['slug']} ({loaded['source']}) ---\n{excerpt}"
+                if sum(len(x) for x in parts) + len(entry) > budget:
+                    break
+                parts.append(entry)
+                used_slugs.append(str(loaded["slug"]))
+            if not used_slugs:
+                return "", []
+            return "\n".join(parts) + "\n", used_slugs
+        except Exception:
+            return "", []
+
     @classmethod
     def _build_anti_stagnation_edit_nudge(
         cls,
@@ -1836,15 +1894,15 @@ class AgentLoop:
         checkpoints = (half, max(half + 1, max_turns - 3))
         if turn not in checkpoints:
             return ""
-        if any(bool(e.get("ok")) and e.get("tool") in ("replace_in_file", "write_file") for e in tool_log):
+        if any(bool(e.get("ok")) and e.get("tool") in ("replace_in_file", "write_file", "apply_patch") for e in tool_log):
             return ""
         miss_hint = ""
         if recent_observations:
             miss_hint = cls._extract_missing_symbol_guidance("\n".join(recent_observations), workspace)
         base_msg = (
             f"[ANTI_STAGNATION_EDIT_NUDGE: Turn {turn}/{max_turns} reached with 0 source edits via "
-            f"replace_in_file. Stop read-only exploration/scratch scripts now: apply the minimal targeted "
-            f"fix or synthesize the required new helper/API in the repository source file with replace_in_file and run verify_cmd.]"
+            f"replace_in_file/apply_patch. Stop read-only exploration/scratch scripts now: locate files fast with "
+            f"glob_files, apply the minimal targeted multi-file fix via apply_patch or replace_in_file, and run verify_cmd.]"
         )
         return f"{base_msg}\n{miss_hint}" if miss_hint else base_msg
 
