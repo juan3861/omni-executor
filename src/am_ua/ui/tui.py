@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from am_ua.execution.deterministic_offloader import DeterministicTaskOffloader
 from am_ua.execution.parametric_playbooks import DEFAULT_PLAYBOOK_ENGINE
+from am_ua.execution.trusted_skill_hub import TrustedSkillCatalog
 from am_ua.governance.homeostasis import HomeostasisGovernor
 from am_ua.security.agent_shield import AgentShieldAuditor
 
@@ -15,7 +16,10 @@ from am_ua.security.agent_shield import AgentShieldAuditor
 class OmniTUI:
     """Zero-dependency interactive terminal console with slash commands & diff approval."""
 
-    SLASH_COMMANDS = ("/cost", "/budget", "/playbook", "/rails", "/shield", "/compact", "/undo", "/help", "/exit")
+    SLASH_COMMANDS = (
+        "/cost", "/budget", "/playbook", "/rails", "/shield",
+        "/skills", "/commands", "/use", "/compact", "/undo", "/help", "/exit",
+    )
 
     def __init__(
         self,
@@ -24,11 +28,13 @@ class OmniTUI:
         governor: Optional[HomeostasisGovernor] = None,
         auto_approve: bool = False,
         mission_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
+        skill_catalog: Optional[TrustedSkillCatalog] = None,
     ) -> None:
         self.ws = Path(workspace).resolve()
         self.governor = governor or HomeostasisGovernor()
         self.auto_approve = auto_approve
         self.mission_fn = mission_fn
+        self.skill_catalog = skill_catalog or TrustedSkillCatalog()
         self.history: List[Dict[str, str]] = []
 
     def confirm_diff(self, file_path: str, diff_preview: str, *, input_fn: Callable[[str], str] = input) -> str:
@@ -98,6 +104,33 @@ class OmniTUI:
 
         if cmd == "/undo":
             return {"ok": True, "action": "undo", "note": "Use WorkspaceTools.restore_checkpoint to revert last snapshot."}
+
+        if cmd.startswith("/skills"):
+            q = cmd.partition(" ")[2].strip()
+            matches = self.skill_catalog.search(q, kind="skill", limit=15)
+            return {"ok": True, "action": "skills_search", "query": q, "count": len(matches), "matches": matches}
+
+        if cmd.startswith("/commands"):
+            q = cmd.partition(" ")[2].strip()
+            matches = self.skill_catalog.search(q, kind="command", limit=15)
+            return {"ok": True, "action": "commands_search", "query": q, "count": len(matches), "commands": matches}
+
+        if cmd.startswith("/use "):
+            slug = cmd[5:].strip()
+            loaded = self.skill_catalog.load_item(slug)
+            return {"ok": bool(loaded.get("ok")), "action": "skill_loaded", **loaded}
+
+        if cmd.startswith("/"):
+            head, _, tail = cmd[1:].partition(" ")
+            loaded = self.skill_catalog.load_item(head, kind="command")
+            if not loaded.get("ok"):
+                loaded = self.skill_catalog.load_item(head)
+            if loaded.get("ok"):
+                enriched = f"[TRUSTED_{loaded['kind'].upper()}:{loaded['slug']}]\n{loaded['instructions']}\n\nUser arguments: {tail}".strip()
+                if self.mission_fn is not None:
+                    res = self.mission_fn(enriched)
+                    return {"ok": bool(res.get("ok", True)), "action": "catalog_command", "slug": loaded["slug"], "result": res}
+                return {"ok": True, "action": "catalog_command_loaded", "slug": loaded["slug"], "source": loaded["source"], "sha256": loaded["sha256"]}
 
         self.history.append({"role": "user", "content": cmd})
         if self.mission_fn is not None:

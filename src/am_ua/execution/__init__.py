@@ -32,6 +32,17 @@ from .durable_engine import (
 )
 from .github_pr_bridge import GitHubPRBridge
 from .human_wheel import HumanWheelGate, WheelOutcome
+from .mature_tools_pack import (
+    BackgroundProcessManager,
+    apply_patch,
+    glob_files,
+)
+from .trusted_skill_hub import (
+    SkillTrustGate,
+    TrustedSkillCatalog,
+    bootstrap_trusted_python_skills,
+    git_ops,
+)
 from .proactive_and_workflows import (
     ProactiveDraftEngine,
     ProactiveOffer,

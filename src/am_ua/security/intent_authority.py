@@ -283,3 +283,78 @@ class IntentAuthorityChecker:
         )
         self.decisions_log.append(dec.to_dict())
         return dec
+
+
+@dataclass
+class PendingTurnConfirmation:
+    """State record for two-turn explicit human confirmation (Ada Jarvis `ProjectDeletion` pattern)."""
+
+    confirmation_id: str
+    action_key: str
+    target_revision: Any
+    asked_at_sequence: int
+    expires_at: float
+    prompt_spoken: bool = True
+
+
+class TurnSequenceConfirmationGuard:
+    """Prevents single-turn self-approval by requiring `confirm_seq == asked_seq + 1` and explicit text."""
+
+    APPROVED_PHRASES = frozenset({
+        "yes",
+        "yes delete it",
+        "yes confirm",
+        "confirm",
+        "sim",
+        "confirmo",
+        "aprovo",
+        "pode fazer",
+    })
+
+    def __init__(self, ttl_s: float = 120.0) -> None:
+        self.ttl_s = max(5.0, float(ttl_s))
+        self._pending: Optional[PendingTurnConfirmation] = None
+
+    @property
+    def pending(self) -> Optional[PendingTurnConfirmation]:
+        return self._pending
+
+    def request(self, action_key: str, *, sequence: int, target_revision: Any = 0) -> PendingTurnConfirmation:
+        cid = hashlib.sha256(f"{action_key}:{sequence}:{time.monotonic()}".encode("utf-8")).hexdigest()[:16]
+        self._pending = PendingTurnConfirmation(
+            confirmation_id=cid,
+            action_key=action_key,
+            target_revision=target_revision,
+            asked_at_sequence=int(sequence),
+            expires_at=time.monotonic() + self.ttl_s,
+        )
+        return self._pending
+
+    def cancel(self) -> None:
+        self._pending = None
+
+    def verify_confirmation(
+        self,
+        confirmation_id: str,
+        *,
+        sequence: int,
+        user_utterance: str,
+        current_revision: Any = 0,
+    ) -> tuple[bool, str]:
+        pending = self._pending
+        if pending is None or pending.confirmation_id != confirmation_id:
+            return False, "No matching pending confirmation request."
+        if int(sequence) <= pending.asked_at_sequence or int(sequence) != pending.asked_at_sequence + 1:
+            return False, "Confirmation must arrive in the exact next user turn after asking."
+        if time.monotonic() > pending.expires_at:
+            self._pending = None
+            return False, "Confirmation window expired; request confirmation again."
+        if current_revision != pending.target_revision:
+            self._pending = None
+            return False, "Target revision changed after asking; request confirmation again."
+        cleaned = " ".join(re.sub(r"[^\w\s]", "", (user_utterance or "").casefold()).split())
+        if cleaned not in self.APPROVED_PHRASES:
+            self._pending = None
+            return False, "Explicit user confirmation phrase was not matched."
+        self._pending = None
+        return True, "Confirmed by explicit next-turn user utterance."

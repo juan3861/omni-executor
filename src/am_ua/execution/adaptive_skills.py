@@ -291,6 +291,20 @@ class AdaptiveSkillForge:
         """List all registered adaptive skills."""
         return [rec.to_dict() for rec in self._records.values()]
 
+    def view_skill(self, name: str) -> Dict[str, Any]:
+        """Inspect a registered skill's metadata, SHA-256 digest, and verified source code."""
+        clean_name = str(name or "").strip().lower()
+        rec = self._records.get(clean_name)
+        if rec is None:
+            return {"ok": False, "error": f"Unknown adaptive skill '{name}'"}
+        fp = Path(rec.file_path)
+        source = fp.read_text(encoding="utf-8", errors="replace") if fp.is_file() else ""
+        return {
+            "ok": True,
+            "skill": rec.to_dict(),
+            "source": source,
+        }
+
     def search_skills(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
         """Search adaptive skills by semantic token overlap (Jaccard + substring)."""
         q_tokens = tokenize(query)

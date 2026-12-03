@@ -191,10 +191,22 @@ class AgentLoop:
         "run_playbook": EffectClass.COMPENSATABLE_MUTATION,
         "checkpoint": EffectClass.PURE_READ,
         "restore_checkpoint": EffectClass.COMPENSATABLE_MUTATION,
+        "glob_files": EffectClass.PURE_READ,
+        "apply_patch": EffectClass.COMPENSATABLE_MUTATION,
+        "process_manage": EffectClass.COMPENSATABLE_MUTATION,
+        "web_search": EffectClass.PURE_READ,
+        "memory_ops": EffectClass.IDEMPOTENT_WRITE,
+        "schedule_manage": EffectClass.IDEMPOTENT_WRITE,
+        "inspect_document": EffectClass.PURE_READ,
+        "inspect_image": EffectClass.PURE_READ,
+        "ask_user": EffectClass.PURE_READ,
+        "skill_catalog": EffectClass.PURE_READ,
+        "git_ops": EffectClass.COMPENSATABLE_MUTATION,
     }
 
     PARALLEL_READ_TOOLS: frozenset[str] = frozenset({
         "list_dir",
+        "glob_files",
         "read_file",
         "search",
         "repo_map",
@@ -202,7 +214,11 @@ class AgentLoop:
         "ast_grep_search",
         "lsp_query",
         "knowledge_query",
+        "skill_catalog",
         "web_fetch",
+        "web_search",
+        "inspect_document",
+        "inspect_image",
         "spill_query",
         "deterministic_preflight",
         "checkpoint",
@@ -235,6 +251,9 @@ class AgentLoop:
         knowledge_factory: Optional[Callable[[Path], Any]] = None,
         memory_provider: Optional[Any] = None,
         blind_vault: Optional[Any] = None,
+        schedule_store: Optional[Any] = None,
+        question_handler: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+        skill_catalog_store: Optional[Any] = None,
     ) -> None:
         self.engine = engine
         self.seal_guard = seal_guard
@@ -258,6 +277,9 @@ class AgentLoop:
         self.knowledge_factory = knowledge_factory
         self.memory_provider = memory_provider
         self.blind_vault = blind_vault
+        self.schedule_store = schedule_store
+        self.question_handler = question_handler
+        self.skill_catalog_store = skill_catalog_store
         self.subagent_bus = subagent_bus or SubAgentSessionBus()
         self.mcp_hub = mcp_hub or MCPFederationHub()
         self._active: Optional[WorkspaceTools] = None
@@ -557,6 +579,11 @@ class AgentLoop:
             repo_mapper_factory=self.repo_mapper_factory,
             knowledge_factory=self.knowledge_factory,
             blind_vault=self.blind_vault,
+            memory_provider=self.memory_provider,
+            reasoning_bank=self.reasoning_bank,
+            schedule_store=self.schedule_store,
+            question_handler=self.question_handler,
+            skill_catalog_store=self.skill_catalog_store,
         )
         self._active = ws
         if sync_todo_anchor:

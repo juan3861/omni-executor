@@ -256,6 +256,12 @@ class RecurringScheduleStore:
             rows = conn.execute("SELECT * FROM recurring_schedules ORDER BY created_at DESC").fetchall()
         return [dict(r) for r in rows]
 
+    @staticmethod
+    def estimate_schedule(expression: str, *, provider: str = "groq") -> Dict[str, Any]:
+        parsed = NaturalScheduleParser.parse(expression)
+        est = NaturalScheduleParser.estimate_monthly_cost_usd(expression, provider=provider)
+        return {"parsed": parsed.to_dict(), "estimated_monthly_cost_usd": est}
+
     def set_status(self, schedule_id: str, status: str) -> bool:
         norm = status.strip().lower()
         if norm not in ("active", "paused", "completed"):

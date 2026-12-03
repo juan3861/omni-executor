@@ -3,7 +3,7 @@
 > Autonomous software engineering harness with a durable SQLite-WAL execution engine, executable verification oracle (`--verify`), pipe-aware fail-closed command gating, hierarchical multi-wave team orchestrator (`solo_specialist` -> `dev_squad` -> `executive_enterprise_fleet`), self-healing CDP browser engine, closed-loop Windows desktop RPA, AST-sealed adaptive Python skills, and native MCP / A2A v0.3 / AG-UI protocol support.
 
 ## Canonical Documentation
-- [README.md](README.md): Complete user & developer guide covering installation, 29 CLI subcommands, 34 workspace tools, 220 deterministic zero-token rails, 10 engineering personas, MCP/ACP/A2A/AG-UI integrations, 15 SAST rules, playbooks, benchmarks, and caveats.
+- [README.md](README.md): Complete user & developer guide covering installation, 29 CLI subcommands, 50 workspace tools, 220 deterministic zero-token rails, 2,600+ SHA-256 verified skills & slash commands, 10 engineering personas, MCP/ACP/A2A/AG-UI integrations, 15 SAST rules, playbooks, benchmarks, and caveats.
 - [docs/ENGINEERING_AND_MATH_MANUAL.md](docs/ENGINEERING_AND_MATH_MANUAL.md): Exact mathematical formulations (durable effect fencing, Brier autonomy tiers, PageRank code centrality, RAM worker scaling, Casimir storage pressure, UCB1 evolution, pipe-aware command classification, and two-stage tool probability selection).
 - [CONTRIBUTING.md](CONTRIBUTING.md): Setup, automated verification gate, constitutional seal boundaries, and extension points.
 - [SECURITY.md](SECURITY.md): Defense-in-depth security architecture, secret/SAST rules, symlink protection, and reporting policy.
@@ -28,7 +28,7 @@
 - `route --query "<objective>" [--stage locate|reason|verify]`: Complexity scoring (`0.0–1.0`), token budget sizing, and SkillOrchestra per-stage provider recommendation (v12.0+).
 - `evolve-ace [--status]`: Inspect native zero-dep ACE Context Playbook (`[str-XXXXX] helpful=N harmful=M`) and SpecSearch self-evolution status (v12.0).
 - `ui [--port 8765]`: Localhost Web Mission Control dashboard streaming AG-UI SSE events with live on-demand vs fixed USD budget toggle.
-- `chat [--yolo]`: Interactive streaming TUI console with `[y/n/a/e]` diff approval and slash commands (`/cost`, `/budget`, `/playbook`, `/rails`, `/shield`).
+- `chat [--yolo]`: Interactive streaming TUI console with `[y/n/a/e]` diff approval and dynamic slash commands (`/cost`, `/budget`, `/playbook`, `/rails`, `/shield`, `/skills`, `/commands`, `/use`, plus catalog commands).
 - `det list|run|list-playbooks|run-playbook`: Programmable 220-rail zero-token matrix and 18 pre-fixed parametric playbooks (`Code`/`Windows`/`Browser`/`Docker`) with safe variable binding.
 - `swebench validate-predictions|run`: On-demand SWE-bench dataset loader, Docker Linux runtime routing (`python:2.7-slim`/`3.9-slim`/`3.11-slim`), Terminal-Bench/WebArena adapters, & predictions validator.
 - `fleet`: Run v5.4+ HyperFleet high-density concurrent multi-agent coordinator.
@@ -41,7 +41,7 @@
 - `radar [target]`: Topological coupling & cohesion summary.
 - `browser observe|act|extract`: Isolated Playwright/CDP browser with `[1..N]` indexed DOM, self-healing selectors, and payment hard-stop guard.
 - `pc probe|windows|observe|find|clipboard|processes|port`: Closed-loop Windows UIA + Set-of-Mark + OCR automation.
-- `skills list|search|run`: AST-gated, SHA-256 sealed adaptive Python skills & CLI wrappers.
+- `skills list|search|run|view|bootstrap|catalog-sync|catalog-export|catalog-stats|catalog-search|catalog-load|commands`: AST-gated, SHA-256 sealed Python skills (26 built-in) plus SQLite FTS5 BM25 `TrustedSkillCatalog` indexing verified `SKILL.md` workflows & `/commands`.
 - `mcp-serve`: Expose 7 tools over MCP `stdio`.
 - `acp-serve`: Expose interactive agent sessions over ACP `stdio` (`initialize`, `session/new`, `session/prompt`, `session/cancel`).
 - `bench run|report`: Execute or summarize sealed evaluation tasks (`eval/am_bench/`).
@@ -56,7 +56,7 @@
 - `execution/durable_engine.py`: SQLite-WAL durable state owner, effect taxonomy, `OUTCOME_UNKNOWN` recovery, lease-epoch fencing, and time-travel `fork_run_from_step()`.
 - `execution/hook_engine.py`: Deterministic `PreToolUse`/`PostToolUse` hooks, `ToolOutputGuardrail` + `ToolGuardrailTripwireError` + `post_output_secret_redactor`, secret write blocker, `pre_write_test_tamper_guard`, Python AST checker, pipe-aware 5-class command classifier (`READ | WRITE | NETWORK | INSTALL | DESTRUCTIVE`), structural `PolicyRails` (`fetch-to-exec`, `raw-disk-op`, `catastrophic-delete`), opaque subshell escalation (`UNKNOWN`), and worst-case `evaluate_ensemble_risk`.
 - `cognition/llm_client.py`: Multi-provider client (`OpenAI`, `Anthropic`, `Gemini Native`, `Groq`, `OpenRouter`, `Ollama`) with native `tools`/`tool_calls`, explicit `cache_control` prompt caching, `reasoning_effort` thinking budgets, and SSE tool-call streaming.
-- `execution/agent_loop.py` + `execution/workspace_tools.py` + `execution/tool_schemas.py`: Native tool-calling ReAct/SPARC/Hierarchical loop, parallel `ThreadPoolExecutor` dispatch for `PURE_READ` batches, dynamic first-class MCP tool mounting (`mcp__<server>__<tool>`), atomic `_condense` over `tool_calls` pairs, Turn-0 workspace inventory, multi-hunk transactional `replace_in_file`, `task_tracker`, `spill_query`, `code_sandbox`, SSRF-guarded `web_fetch`, typed `output_schema`, runtime `handoff_agent`, symlink escape guard, and `ROLE_TOOL_SCOPES`.
+- `execution/agent_loop.py` + `execution/workspace_tools.py` + `execution/tool_schemas.py` + `execution/mature_tools_pack.py` + `execution/trusted_skill_hub.py`: Native tool-calling ReAct/SPARC/Hierarchical loop (50 built-in tools filtered dynamically per objective), parallel `ThreadPoolExecutor` dispatch for `PURE_READ` batches, dynamic MCP tool mounting (`mcp__<server>__<tool>`), atomic multi-file `apply_patch` with rollback, background `process_manage`, `glob_files`, `git_ops`, `web_search`, `memory_ops`, `schedule_manage`, `inspect_document`, `inspect_image`, `ask_user`, `skill_catalog`, SSRF-guarded `web_fetch`, symlink escape guard, and `ROLE_TOOL_SCOPES`.
 - `cognition/reasoning_bank.py`: Hybrid Jaccard + SONA trajectory replay with `sleeptime_consolidate()` and `consult_tom()` background user-model synthesis.
 - `execution/subagent_bus.py`: 3-tier severity-scored team orchestration (`1 -> 4 -> 9` agents across 4 waves, max depth `2`, max `16` agents, exclusive GUI lock), `ROLE_PROVIDER_PROFILES`, dependency-aware `execute_dag()`, A2A v0.3 JSON-RPC, and inbound channel burst debouncing.
 - `gui/cdp_browser.py`: Indexed CDP browser with `allowed_domains`/`prohibited_domains`/`block_ip_addresses` domain guard, self-healing DOM recovery, and checkout/payment boundary hard stop.

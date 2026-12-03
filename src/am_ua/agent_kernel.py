@@ -440,6 +440,10 @@ class AetherMindUniversalAgent:
             artifact_dir=self.data_dir / "pc_automation",
         )
         self.skill_forge = AdaptiveSkillForge(self.data_dir / "adaptive_skills")
+        from am_ua.execution.trusted_skill_hub import TrustedSkillCatalog, bootstrap_trusted_python_skills
+
+        bootstrap_trusted_python_skills(self.skill_forge)
+        self.skill_catalog = TrustedSkillCatalog(self.data_dir / "trusted_skills" / "trusted_catalog.db")
 
         # 7. Super-Union v3.4 Engineering Ceiling Organs (Agent-S S2/S3, bBoN, OpenClaw Bus, MCP Federation, CDP Browser)
         self.hierarchical_planner = ProactiveHierarchicalPlanner(
@@ -619,6 +623,8 @@ class AetherMindUniversalAgent:
                 "memory_firewall_ready": True,
                 "scheduler_receipts_ready": True,
                 "proactive_workflow_ready": True,
+                "trusted_catalog_ready": True,
+                "trusted_catalog_counts": self.skill_catalog.counts_fast(),
             }
             sp["attributes"]["healthy"] = all(
                 [
@@ -768,6 +774,8 @@ class AetherMindUniversalAgent:
         if getattr(self, "_agent_loop", None) is None:
             from am_ua.execution.agent_loop import AgentLoop
             from am_ua.gui.cdp_browser import CDPIndexedBrowser
+            from am_ua.runtime.scheduler_receipts import RecurringScheduleStore
+            from am_ua.security.blind_vault import BlindSecretVault
 
             def _make_browser(headless: bool = True) -> CDPIndexedBrowser:
                 return CDPIndexedBrowser(artifact_dir=self.data_dir / "browser_art", headless=headless)
@@ -794,6 +802,9 @@ class AetherMindUniversalAgent:
                 repo_mapper_factory=_make_repomap,
                 knowledge_factory=_make_knowledge,
                 memory_provider=self.memory,
+                blind_vault=BlindSecretVault(self.data_dir / "blind_vault.json"),
+                schedule_store=RecurringScheduleStore(self.data_dir / "schedules.db"),
+                skill_catalog_store=self.skill_catalog,
             )
         return self._agent_loop
 

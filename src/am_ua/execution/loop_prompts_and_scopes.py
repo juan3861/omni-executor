@@ -99,23 +99,24 @@ def clip(text: str, limit: int = MAX_OBS_CHARS) -> str:
 
 TOOL_FAMILIES: Dict[str, Tuple[str, ...]] = {
     "core_code": (
-        "list_dir", "read_file", "search", "write_file", "replace_in_file",
-        "run", "repo_map", "cpg_impact", "ast_grep_search", "lsp_query", "knowledge_query", "task_tracker",
-        "spill_query", "code_sandbox", "deterministic_preflight", "deterministic_exec", "run_playbook",
-        "checkpoint", "restore_checkpoint", "request_human", "finish",
+        "list_dir", "glob_files", "read_file", "search", "write_file", "replace_in_file", "apply_patch", "git_ops",
+        "run", "process_manage", "repo_map", "cpg_impact", "ast_grep_search", "lsp_query", "knowledge_query", "task_tracker",
+        "spill_query", "code_sandbox", "deterministic_preflight", "deterministic_exec", "run_playbook", "skill_catalog",
+        "checkpoint", "restore_checkpoint", "inspect_document", "inspect_image", "memory_ops", "schedule_manage",
+        "ask_user", "request_human", "finish",
     ),
     "readonly_audit": (
-        "list_dir", "read_file", "search", "run", "repo_map", "cpg_impact", "ast_grep_search", "lsp_query", "knowledge_query", "finish",
+        "list_dir", "glob_files", "read_file", "search", "run", "repo_map", "cpg_impact", "ast_grep_search", "lsp_query", "knowledge_query", "skill_catalog", "inspect_document", "inspect_image", "finish",
     ),
     "browser_web": (
-        "browser_observe", "browser_act", "browser_extract", "web_fetch",
+        "web_search", "web_fetch", "browser_observe", "browser_act", "browser_extract",
     ),
     "desktop_rpa": (
         "pc_observe", "pc_ground_vlm", "pc_act", "pc_window", "pc_clipboard", "pc_process",
     ),
     "orchestration_mcp": (
         "spawn_agent", "spawn_team", "send_agent", "await_agents",
-        "mcp_call", "skill_forge", "skill_run",
+        "mcp_call", "skill_forge", "skill_run", "skill_catalog", "memory_ops", "schedule_manage",
     ),
 }
 
@@ -137,13 +138,16 @@ ROLE_TOOL_SCOPES: Dict[str, frozenset[str]] = {
 
 _TOOL_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "list_dir": ("dir", "directory", "folder", "files", "tree", "layout", "workspace"),
+    "glob_files": ("glob", "files", "pattern", "find", "match", "extension", "recent"),
     "read_file": ("read", "file", "inspect", "view", "code", "source", "bug", "module"),
     "search": ("search", "grep", "find", "pattern", "regex", "symbol", "reference"),
     "ast_grep_search": ("ast", "structural", "pattern", "ast-grep", "refactor", "signature"),
     "lsp_query": ("lsp", "typecheck", "types", "diagnostics", "definition", "references", "hover", "pyright", "mypy"),
     "write_file": ("create", "new", "write", "file", "script", "generate"),
     "replace_in_file": ("fix", "edit", "update", "modify", "patch", "replace", "refactor", "rename", "bug"),
+    "apply_patch": ("patch", "diff", "multi-file", "refactor", "apply", "atomic"),
     "run": ("run", "test", "pytest", "verify", "exec", "command", "build", "compile", "lint"),
+    "process_manage": ("background", "server", "daemon", "process", "poll", "stdin", "logs", "dev", "uvicorn"),
     "repo_map": ("architecture", "map", "repomap", "symbols", "overview", "dependencies"),
     "knowledge_query": ("docs", "schema", "sql", "architecture", "index", "knowledge", "query"),
     "task_tracker": ("task", "plan", "todo", "checklist", "progress", "steps"),
@@ -155,6 +159,14 @@ _TOOL_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "browser_act": ("click", "fill", "submit", "button", "form", "login", "navigate", "browser", "checkout"),
     "browser_extract": ("extract", "scrape", "text", "table", "dom", "html"),
     "web_fetch": ("fetch", "http", "https", "url", "markdown", "web", "html", "page"),
+    "web_search": ("search", "web", "google", "duckduckgo", "tavily", "lookup", "research", "docs"),
+    "memory_ops": ("memory", "remember", "recall", "sessions", "triad", "history", "fact"),
+    "schedule_manage": ("schedule", "cron", "recurring", "daily", "hourly", "timer", "agenda"),
+    "inspect_document": ("pdf", "docx", "xlsx", "csv", "document", "spreadsheet", "report"),
+    "inspect_image": ("image", "png", "jpg", "jpeg", "webp", "dimensions", "picture", "photo"),
+    "ask_user": ("question", "clarify", "ask", "confirm", "choice", "preference"),
+    "skill_catalog": ("skill", "skills", "catalog", "command", "slash", "tdd", "methodology", "superpowers", "guideline"),
+    "git_ops": ("git", "commit", "diff", "blame", "branch", "status", "history", "log"),
     "pc_observe": ("desktop", "screen", "window", "gui", "ocr", "screenshot", "ui", "app"),
     "pc_ground_vlm": ("visual", "vlm", "icon", "button", "ground", "desktop", "screen"),
     "pc_act": ("click", "type", "hotkey", "press", "mouse", "keyboard", "scroll", "desktop"),
@@ -289,7 +301,7 @@ Tools:
 - pc_clipboard {"action": "get|set", "text": "..."}
 - pc_process {"action": "list|port_owner", "filter": "...", "port": 8080}
 - skill_forge {"name": "snake_case_name", "description": "...", "code": "def snake_case_name(...): ..."}
-- skill_run {"action": "run|list|search", "name": "snake_case_name", "kwargs": {...}}
+- skill_run {"action": "run|list|search|view", "name": "snake_case_name", "kwargs": {...}}
 - spawn_agent {"objective": "...", "role": "general_engineer", "wait": false}
 - send_agent {"recipient_id": "sub-...", "content": "..."}
 - await_agents {"session_ids": ["sub-..."], "timeout_s": 30}
@@ -307,6 +319,17 @@ Tools:
 - task_tracker {"command": "view|plan", "task_list": [{"title": "...", "status": "todo|in_progress|done", "notes": "..."}]}
 - checkpoint {"name": "pre_edit"}   (save lightweight workspace snapshot before risky edits)
 - restore_checkpoint {"name": "pre_edit"}   (rollback workspace files to named checkpoint)
+- glob_files {"pattern": "**/*.py", "path": ".", "sort_by": "mtime"}   (fast glob file discovery)
+- apply_patch {"operations": [{"op": "update|add|delete", "path": "...", "hunks": [{"old": "...", "new": "..."}]}]}   (atomic multi-file patch with rollback)
+- process_manage {"action": "start|poll|log|write|kill|list", "command": "...", "process_id": "proc-1"}   (background dev server / interactive process)
+- web_search {"query": "...", "max_results": 5}   (public web search tagged UNTRUSTED_EXTERNAL)
+- memory_ops {"action": "search|get|store|sessions", "query": "...", "content": "..."}   (firewall-guarded TriadMemory & ReasoningBank)
+- schedule_manage {"action": "list|add|pause|resume|tick|estimate", "name": "...", "expression": "every 4 hours", "objective": "..."}   (recurring NL/cron scheduler)
+- inspect_document {"file": "rel/doc.pdf", "max_chars": 8000}   (extract PDF/DOCX/XLSX/CSV text with injection taint check)
+- inspect_image {"file": "rel/img.png"}   (verify image format, pixel dimensions, and SHA-256)
+- ask_user {"question": "...", "options": ["A", "B"]}   (structured non-aborting clarification prompt)
+- skill_catalog {"action": "search|load|commands|stats", "query": "...", "name": "..."}   (search/load 5,000+ SHA-256 verified SKILL.md & /commands)
+- git_ops {"action": "status|diff|log|blame|branches|show|checkpoint_commit", "file": "...", "message": "..."}   (safe shell-free Git ops)
 - handoff_agent {"target_role": "security_auditor|tdd_enforcer|...", "reason": "...", "context_note": "..."}   (dynamically switch specialist role mid-mission)
 - request_human {"reason": "<why human intervention is required>", "instructions": "<what the human must do>"}
 - finish {"summary": "<what you did and the evidence>", "confidence": <0..1 probability the acceptance check passes>}
@@ -349,7 +372,7 @@ Tools:
 - pc_clipboard {"action": "get|set", "text": "..."}
 - pc_process {"action": "list|port_owner", "filter": "...", "port": 8080}
 - skill_forge {"name": "snake_case_name", "description": "...", "code": "def snake_case_name(...): ..."}
-- skill_run {"action": "run|list|search", "name": "snake_case_name", "kwargs": {...}}
+- skill_run {"action": "run|list|search|view", "name": "snake_case_name", "kwargs": {...}}
 - spawn_agent {"objective": "...", "role": "general_engineer", "wait": false}
 - send_agent {"recipient_id": "sub-...", "content": "..."}
 - await_agents {"session_ids": ["sub-..."], "timeout_s": 30}
@@ -367,6 +390,17 @@ Tools:
 - task_tracker {"command": "view|plan", "task_list": [{"title": "...", "status": "todo|in_progress|done", "notes": "..."}]}
 - checkpoint {"name": "pre_edit"}   (save lightweight workspace snapshot before risky edits)
 - restore_checkpoint {"name": "pre_edit"}   (rollback workspace files to named checkpoint)
+- glob_files {"pattern": "**/*.py", "path": ".", "sort_by": "mtime"}   (fast glob file discovery)
+- apply_patch {"operations": [{"op": "update|add|delete", "path": "...", "hunks": [{"old": "...", "new": "..."}]}]}   (atomic multi-file patch with rollback)
+- process_manage {"action": "start|poll|log|write|kill|list", "command": "...", "process_id": "proc-1"}   (background dev server / interactive process)
+- web_search {"query": "...", "max_results": 5}   (public web search tagged UNTRUSTED_EXTERNAL)
+- memory_ops {"action": "search|get|store|sessions", "query": "...", "content": "..."}   (firewall-guarded TriadMemory & ReasoningBank)
+- schedule_manage {"action": "list|add|pause|resume|tick|estimate", "name": "...", "expression": "every 4 hours", "objective": "..."}   (recurring NL/cron scheduler)
+- inspect_document {"file": "rel/doc.pdf", "max_chars": 8000}   (extract PDF/DOCX/XLSX/CSV text with injection taint check)
+- inspect_image {"file": "rel/img.png"}   (verify image format, pixel dimensions, and SHA-256)
+- ask_user {"question": "...", "options": ["A", "B"]}   (structured non-aborting clarification prompt)
+- skill_catalog {"action": "search|load|commands|stats", "query": "...", "name": "..."}   (search/load 5,000+ SHA-256 verified SKILL.md & /commands)
+- git_ops {"action": "status|diff|log|blame|branches|show|checkpoint_commit", "file": "...", "message": "..."}   (safe shell-free Git ops)
 - handoff_agent {"target_role": "security_auditor|tdd_enforcer|...", "reason": "...", "context_note": "..."}   (dynamically switch specialist role mid-mission)
 - request_human {"reason": "<why human intervention is required>", "instructions": "<what the human must do>"}
 - finish {"summary": "<what you did and the evidence>", "confidence": <0..1 probability the acceptance check passes>}

@@ -20,7 +20,7 @@
 3. [Architecture & Mission Lifecycle](#architecture--mission-lifecycle)
 4. [Quick Start & Environment Configuration](#quick-start--environment-configuration)
 5. [Complete CLI Reference (All 29 Subcommands)](#complete-cli-reference-all-29-subcommands)
-6. [Complete Agent Tool Catalog (All 34 Workspace Tools)](#complete-agent-tool-catalog-all-34-workspace-tools)
+6. [Complete Agent Tool Catalog (All 50 Workspace Tools)](#complete-agent-tool-catalog-all-50-workspace-tools)
 7. [Hierarchical Team Orchestration & Engineering Personas](#hierarchical-team-orchestration--engineering-personas)
 8. [Protocol Integrations (MCP, A2A v0.3, Multi-Channel Gateway & AG-UI SSE)](#protocol-integrations)
 9. [Built-in Security Analyzer & Deterministic Guardrails](#built-in-security-analyzer--deterministic-guardrails)
@@ -59,7 +59,7 @@ OmniExecutor Agent treats every one of those failure modes as a systems-engineer
 | **Web Mission Control & TUI** | Loopback SSE cockpit (`omni ui`) with live **`on_demand` (free tier) ↔ `fixed` (USD cap)** budget switching on `HomeostasisGovernor` and Take-the-Wheel signals, plus streaming terminal console (`omni chat`) with `[y/n/a/e]` diff approval & slash commands | `ui/mission_control_web.py`, `ui/tui.py` |
 | **Browser Automation** | Isolated Chromium via Playwright/CDP with `[1..N]` indexed interactive elements, closed-loop pre/post visual Set-of-Mark SHA-256 delta verification, self-healing locators, payment hard-stop, and SSRF-guarded `web_fetch` | `gui/cdp_browser.py`, `gui/verified_browser_adapter.py` |
 | **Desktop Automation (Windows)** | Closed-loop Win32 UI Automation + Set-of-Mark visual tagging + OCR + window/process/port/clipboard control protected by a process-wide exclusive GUI lock | `execution/pc_automation.py` |
-| **Skill Self-Extension** | Runtime Python skill creation gated by an AST sandbox, symlink rejection, and SHA-256 verification, plus one-call wrapping of external CLI binaries into typed JSON skills | `execution/adaptive_skills.py` |
+| **Skill Self-Extension & Trusted Catalog** | Runtime Python skill creation gated by AST + SHA-256 verification (**26 built-in deterministic Python skills**), CLI binary wrapping, and **`TrustedSkillCatalog`** (SQLite-WAL + FTS5 BM25 lazy progressive disclosure over **850+ bundled Official Tier-1** and **2,600+ local verified** `SKILL.md` skills & `/slash` commands filtered by `SkillTrustGate`) | `execution/adaptive_skills.py`, `execution/trusted_skill_hub.py`, `execution/mature_tools_pack.py` |
 | **Protocol Federation** | Built-in MCP server (`mcp-serve`) & client hub; A2A v0.3 JSON-RPC 2.0 router; burst-debounced multi-channel ingress gateway; zero-dependency loopback AG-UI SSE streamer; [`llms.txt`](llms.txt) repository index | `execution/mcp_federation.py`, `execution/subagent_bus.py`, `cognition/agui_protocol.py` |
 | **Security, Blind Vault & Authority Boundary** | SHA-256 seal guard; 15-rule `shield` SAST scanner; **`BlindSecretVault`** (host-only DPAPI/PBKDF2 encrypted credentials filled via `browser_act(action="fill_secret")` with domain pinning so plaintext never enters LLM prompts); **`IntentAuthorityChecker`** separating trusted user/schedule intent from `TaintLabel.EXTERNAL` web/email inputs with `ApprovalRequestCard` gating; **`RuntimeTaintTracker`**, **`SSRFValidator`**, **`MountAllowlistGuard`**; pipe-aware 5-class command gate; symlink escape guard | `security/blind_vault.py`, `security/intent_authority.py`, `governance/`, `security/runtime_taint.py`, `security/agent_shield.py`, `execution/hook_engine.py` |
 | **Poison-Proof Memory, Schedules & Workflow Drafts** | Portable 100% pure-Python Triad Memory wired into `AgentLoop` protected by **`MemoryProvenanceFirewall`** (blocks external prompt-injection poisoning) + **`ProceduralNoteStore`** + transparent CRUD; **`RecurringScheduleStore`** with `NaturalScheduleParser`, estimated monthly USD cost, wake-after-sleep catch-up, `$5` per-task check-in guard, & signed `TaskAuditReceipt`; **`ProactiveDraftEngine`** & **`WorkflowDraftManager`** (`Draft -> Sample-Test -> Publish Gate`, n8n MCP compatible); `SpecSearchOrchestrator` & `ACEContextPlaybook` | `memory/memory_firewall.py`, `memory/triad_provider.py`, `runtime/scheduler_receipts.py`, `execution/proactive_and_workflows.py`, `evolution/spec_search_ace.py`, `cognition/reasoning_bank.py`, `contracts/calibration.py` |
@@ -260,7 +260,7 @@ Every capability is accessible through `.\omni-executor.cmd <command> [args]` (o
 
 ---
 
-## Complete Agent Tool Catalog (All 34 Workspace Tools)
+## Complete Agent Tool Catalog (All 50 Workspace Tools)
 
 Inside `AgentLoop`, every action is validated against workspace boundaries, constitutional rules, and pre/post AST hooks. The system advertises only relevant tool groups to save tokens, and supports single calls (`{"tool": ..., "args": ...}`) or **batched execution of up to 6 actions per turn** (`{"actions": [...]}`).
 
@@ -273,6 +273,17 @@ Inside `AgentLoop`, every action is validated against workspace boundaries, cons
 | `search` | `pure_read` | `pattern` (Python regex), optional `path` | Searches non-binary workspace files under 1 MB; returns up to 200 `file:line: snippet` hits |
 | `write_file` | `compensatable_mutation` | `file`, `content` | Strips accidental markdown fences, checks secrets pre-write, runs Python AST check post-write |
 | `replace_in_file` | `compensatable_mutation` | `file`, `old`/`new` or `hunks` | Enforces exact single-match replacement (`count == 1`), or applies multiple `hunks` atomically in memory (all-or-nothing rollback on mismatch) |
+| `glob_files` | `pure_read` | `pattern` (`**/*.py`), optional `path`, `sort_by`, `limit` | Fast glob discovery across workspace directories sorted by modification time or name |
+| `apply_patch` | `compensatable_mutation` | `patch` (`*** Begin Patch`) or `operations` | Multi-file atomic add/update/delete patch engine with full in-memory rollback if any hunk fails |
+| `git_ops` | `compensatable_mutation` | `action` (`status`\|`diff`\|`log`\|`blame`\|`branches`\|`show`\|`checkpoint_commit`) | Structured `shell=False` Git inspection and local checkpoint commits |
+| `process_manage` | `compensatable_mutation` | `action` (`start`\|`poll`\|`log`\|`write`\|`kill`\|`list`), `command`, `process_id` | Non-blocking background subprocess & interactive `stdin`/`stdout` manager with automatic cleanup |
+| `web_search` | `pure_read` | `query`, optional `max_results`, `provider` | Public web search (`UNTRUSTED_EXTERNAL` tainted) returning titles, URLs, and snippets |
+| `memory_ops` | `idempotent_write` | `action` (`search`\|`get`\|`store`\|`sessions`), `query`/`content` | Queries or writes persistent TriadMemory & ReasoningBank entries gated by `MemoryProvenanceFirewall` |
+| `schedule_manage` | `idempotent_write` | `action` (`list`\|`add`\|`pause`\|`resume`\|`tick`\|`estimate`), `expression` | Manages natural-language & cron recurring schedules (`RecurringScheduleStore`) with USD estimates |
+| `inspect_document` | `pure_read` | `file`, optional `start_char`, `max_chars` | Extracts text/tables from `.pdf`, `.docx`, `.xlsx`, `.csv`, and `.json` with prompt-injection scan |
+| `inspect_image` | `pure_read` | `file` | Verifies local image format, real pixel dimensions (`width` × `height`), and SHA-256 hash |
+| `skill_catalog` | `pure_read` | `action` (`search`\|`load`\|`commands`\|`stats`), `query`/`name` | Searches and lazily loads SHA-256-verified `SKILL.md` skills and `/slash` commands via SQLite FTS5 |
+| `ask_user` | `pure_read` | `question`, optional `options`, `multi_select` | Structured clarification question with choices without aborting mission state |
 
 ### Execution, Checkpointing & Verification
 

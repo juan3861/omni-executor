@@ -1,9 +1,25 @@
 # Runtime state (regenerated; tracked via compass receipts instead)
+/*.db
+/*.db-wal
+/*.db-shm
+/*.jsonl
+/*.bin
+/adaptive_skills/
+/trusted_skills/
+/triad_memory/
+/bbon_sandboxes/
+/browser_indexed/
+/hierarchical_plans/
+/omh_home/
 data/*.db
 data/*.db-wal
 data/*.db-shm
 data/*.jsonl
 data/*.bin
+data/trusted_skills/*.db
+data/trusted_skills/*.db-wal
+data/trusted_skills/*.db-shm
+!data/trusted_skills/official_tier1_bundle.jsonl.gz
 __pycache__/
 *.pyc
 .pytest_cache/

@@ -98,10 +98,16 @@ def main(argv: list[str] | None = None) -> int:
     p_pc.add_argument("--port", type=int, default=None, help="Port number to inspect")
     p_pc.add_argument("--no-ocr", action="store_true", help="Disable OCR fallback during observe")
 
-    p_skills = sub.add_parser("skills", help="Adaptive Skill Forge (Voyager/Open-Interpreter self-extending Python skills)")
-    p_skills.add_argument("action", choices=["list", "search", "run"], help="Skills action")
-    p_skills.add_argument("--query", default="", help="Search query for skills")
-    p_skills.add_argument("--name", default=None, help="Skill name to run")
+    p_skills = sub.add_parser("skills", help="Adaptive Skill Forge & Trusted Skill/Command Catalog")
+    p_skills.add_argument(
+        "action",
+        choices=["list", "search", "run", "view", "bootstrap", "catalog-sync", "catalog-export", "catalog-stats", "catalog-search", "catalog-load", "commands"],
+        help="Skills action",
+    )
+    p_skills.add_argument("--query", default="", help="Search query for skills/commands")
+    p_skills.add_argument("--name", default=None, help="Skill/command name or slug")
+    p_skills.add_argument("--category", default=None, help="Optional category filter")
+    p_skills.add_argument("--limit", type=int, default=15, help="Max search results")
     p_skills.add_argument("--kwargs", default="{}", help="JSON kwargs for skill execution")
 
     p_mcp = sub.add_parser("mcp-serve", help="Start the OmniExecutor MCP server over stdio or Streamable HTTP (JSON-RPC 2.0)")
@@ -582,6 +588,66 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
         return 0 if res.get("ok") else 1
 
+    if args.cmd == "skills":
+        from am_ua.execution.adaptive_skills import AdaptiveSkillForge
+        from am_ua.execution.trusted_skill_hub import TrustedSkillCatalog, bootstrap_trusted_python_skills
+
+        forge = AdaptiveSkillForge()
+        bootstrap_trusted_python_skills(forge)
+        catalog = TrustedSkillCatalog()
+        if args.action == "list":
+            skills = forge.list_skills()
+            print(json.dumps({"ok": True, "count": len(skills), "skills": skills}, indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "bootstrap":
+            print(json.dumps(bootstrap_trusted_python_skills(forge), indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "view":
+            if not args.name:
+                print(json.dumps({"ok": False, "error": "--name is required for 'skills view'"}, ensure_ascii=False))
+                return 1
+            res = forge.view_skill(args.name)
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0 if res.get("ok") else 1
+        if args.action == "search":
+            skills = forge.search_skills(fix_mangled_string(args.query))
+            print(json.dumps({"ok": True, "query": args.query, "matches": skills}, indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "catalog-sync":
+            res = catalog.sync_sources()
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "catalog-export":
+            res = catalog.export_official_bundle()
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "catalog-stats":
+            print(json.dumps(catalog.stats(), indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "catalog-search":
+            matches = catalog.search(fix_mangled_string(args.query), category=args.category, limit=args.limit)
+            print(json.dumps({"ok": True, "count": len(matches), "matches": matches}, indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "commands":
+            matches = catalog.search(fix_mangled_string(args.query), kind="command", category=args.category, limit=args.limit)
+            print(json.dumps({"ok": True, "count": len(matches), "commands": matches}, indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "catalog-load":
+            if not args.name:
+                print(json.dumps({"ok": False, "error": "--name is required for 'skills catalog-load'"}, ensure_ascii=False))
+                return 1
+            res = catalog.load_item(args.name)
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0 if res.get("ok") else 1
+        if args.action == "run":
+            if not args.name:
+                print(json.dumps({"ok": False, "error": "--name is required for 'skills run'"}, ensure_ascii=False))
+                return 1
+            kw = json.loads(args.kwargs or "{}")
+            res = forge.run_skill(args.name, kwargs=kw)
+            print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+            return 0 if res.get("ok") else 1
+
     agent = AetherMindUniversalAgent()
 
     if args.cmd == "doctor":
@@ -778,25 +844,6 @@ def main(argv: list[str] | None = None) -> int:
             res = pc.window_organ.find_port_owner(args.port)
             print(json.dumps(res, indent=2, ensure_ascii=False))
             return 0
-
-    if args.cmd == "skills":
-        forge = agent.skill_forge
-        if args.action == "list":
-            skills = forge.list_skills()
-            print(json.dumps({"ok": True, "count": len(skills), "skills": skills}, indent=2, ensure_ascii=False))
-            return 0
-        if args.action == "search":
-            skills = forge.search_skills(fix_mangled_string(args.query))
-            print(json.dumps({"ok": True, "query": args.query, "matches": skills}, indent=2, ensure_ascii=False))
-            return 0
-        if args.action == "run":
-            if not args.name:
-                print(json.dumps({"ok": False, "error": "--name is required for 'skills run'"}, ensure_ascii=False))
-                return 1
-            kw = json.loads(args.kwargs or "{}")
-            res = forge.run_skill(args.name, kwargs=kw)
-            print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
-            return 0 if res.get("ok") else 1
 
     if args.cmd == "bench":
         if str(ROOT) not in sys.path:

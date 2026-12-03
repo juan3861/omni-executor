@@ -58,7 +58,14 @@ class WorkspaceTools:
         knowledge_factory: Optional[Callable[[Path], Any]] = None,
         enforce_taint: bool = False,
         blind_vault: Optional[Any] = None,
+        memory_provider: Optional[Any] = None,
+        reasoning_bank: Optional[Any] = None,
+        schedule_store: Optional[Any] = None,
+        question_handler: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+        web_search_fn: Optional[Callable[[str, int, str], List[Dict[str, str]]]] = None,
+        skill_catalog_store: Optional[Any] = None,
     ) -> None:
+        from am_ua.execution.mature_tools_pack import BackgroundProcessManager
         from am_ua.security.runtime_taint import RuntimeTaintTracker
 
         self.ws = workspace.resolve()
@@ -73,6 +80,13 @@ class WorkspaceTools:
         self._repo_mapper_factory = repo_mapper_factory
         self._knowledge_factory = knowledge_factory
         self._blind_vault = blind_vault
+        self._memory_provider = memory_provider
+        self._reasoning_bank = reasoning_bank
+        self._schedule_store = schedule_store
+        self._question_handler = question_handler
+        self._web_search_fn = web_search_fn
+        self._skill_catalog_store = skill_catalog_store
+        self._bg_procs = BackgroundProcessManager()
         self._browser: Any = None
         self._checkpoints: Dict[str, Dict[str, bytes]] = {}
         self._task_list: List[Dict[str, str]] = []
@@ -560,7 +574,108 @@ class WorkspaceTools:
             return {"ok": True, "skills": self._skill_forge.list_skills()}
         if action == "search":
             return {"ok": True, "skills": self._skill_forge.search_skills(str(args.get("query", "")))}
+        if action == "view":
+            return self._skill_forge.view_skill(str(args.get("name", "")))
         return self._skill_forge.run_skill(str(args["name"]), args.get("kwargs"))
+
+    def glob_files(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from am_ua.execution.mature_tools_pack import glob_files as _glob_files
+
+        return _glob_files(self.ws, self.resolve, args)
+
+    def apply_patch(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from am_ua.execution.mature_tools_pack import apply_patch as _apply_patch
+
+        return _apply_patch(
+            self.ws,
+            self.resolve,
+            self.seal_guard,
+            self.taint_tracker,
+            lambda p: self._post_edit_diagnostics(p, workspace=self.ws),
+            args,
+        )
+
+    def process_manage(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self._bg_procs.handle(self.ws, args)
+
+    def web_search(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from am_ua.execution.mature_tools_pack import web_search as _web_search
+
+        return _web_search(self.taint_tracker, args, search_fn=self._web_search_fn)
+
+    def memory_ops(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from am_ua.execution.mature_tools_pack import memory_ops as _memory_ops
+
+        return _memory_ops(self._memory_provider, self._reasoning_bank, args)
+
+    def schedule_manage(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from am_ua.execution.mature_tools_pack import schedule_manage as _schedule_manage
+
+        return _schedule_manage(self._schedule_store, args)
+
+    def inspect_document(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from am_ua.execution.mature_tools_pack import inspect_document as _inspect_document
+
+        return _inspect_document(self.resolve, self.taint_tracker, args)
+
+    def inspect_image(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from am_ua.execution.mature_tools_pack import inspect_image as _inspect_image
+
+        return _inspect_image(self.resolve, args)
+
+    def ask_user(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        question = str(args.get("question") or "").strip()
+        if not question:
+            return {"ok": False, "error": "ask_user requires a non-empty 'question'"}
+        raw_opts = args.get("options") or []
+        options = [str(o).strip() for o in raw_opts if str(o).strip()][:10]
+        payload = {
+            "question": question,
+            "options": options,
+            "multi_select": bool(args.get("multi_select", False)),
+            "allow_custom": bool(args.get("allow_custom", True)),
+        }
+        if self._question_handler is not None:
+            reply = self._question_handler(payload)
+            return {"ok": True, "answered": True, "question": question, "response": reply}
+        return {
+            "ok": True,
+            "answered": False,
+            "needs_user_reply": True,
+            **payload,
+        }
+
+    def skill_catalog(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from am_ua.execution.trusted_skill_hub import TrustedSkillCatalog
+
+        catalog = self._skill_catalog_store or TrustedSkillCatalog()
+        action = str(args.get("action", "search")).strip().lower()
+        if action == "stats":
+            return catalog.stats()
+        if action == "load":
+            ident = str(args.get("name") or args.get("slug") or args.get("item_id") or "").strip()
+            return catalog.load_item(ident, kind=args.get("kind"), max_chars=int(args.get("max_chars", 12000)))
+        if action == "commands":
+            matches = catalog.search(
+                str(args.get("query") or ""),
+                kind="command",
+                category=args.get("category"),
+                limit=int(args.get("limit", 20)),
+            )
+            return {"ok": True, "count": len(matches), "commands": matches}
+        matches = catalog.search(
+            str(args.get("query") or ""),
+            kind=args.get("kind"),
+            category=args.get("category"),
+            tier=args.get("tier"),
+            limit=int(args.get("limit", 12)),
+        )
+        return {"ok": True, "count": len(matches), "matches": matches}
+
+    def git_ops(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from am_ua.execution.trusted_skill_hub import git_ops as _git_ops
+
+        return _git_ops(self.ws, self.resolve, args)
 
     def spawn_agent(self, args: Dict[str, Any]) -> Dict[str, Any]:
         if self._subagent_bus is None:
@@ -957,6 +1072,10 @@ class WorkspaceTools:
 
     def close(self) -> None:
         with self._io_lock:
+            try:
+                self._bg_procs.close_all()
+            except Exception:
+                pass
             if self._browser is not None:
                 try:
                     self._browser.close()
