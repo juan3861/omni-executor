@@ -193,7 +193,7 @@ jobs:
           omni-executor schedule list
           omni-executor skills catalog-stats
           omni-executor docs --topic exit-codes --llm
-          omni-executor det run-playbook code_patch_and_verify --dry-run --vars "{\"path\":\"a.py\",\"old\":\"1\",\"new\":\"2\",\"verify_cmd\":\"pytest\"}"
+          omni-executor det run-playbook code_patch_and_verify --dry-run --vars '{"path":"a.py","old":"1","new":"2","verify_cmd":"pytest"}'
 
       - name: Windows Win32 DPAPI, Contracts, Playbooks & Portability Tests
         run: |
