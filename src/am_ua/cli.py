@@ -18,6 +18,20 @@ if str(ROOT / "src") not in sys.path:
 from am_ua.agent_kernel import AetherMindUniversalAgent
 from am_ua.contracts.contracts import MissionContract
 from am_ua.lifecycle.handoff_exporter import HandoffPackExporter
+from am_ua.runtime.agentic_cli_io import (
+    CLIExitCode,
+    CLI_ERROR_CATALOG,
+    HistoryRefError,
+    TaskHistoryLedger,
+    detect_caller_agent,
+    emit_cli_result,
+    exit_code_for_error,
+    load_omni_context,
+    log_cli_stderr,
+    read_piped_stdin,
+    slugify_label,
+)
+from am_ua.runtime.batch_manifest import BatchManifestRunner
 
 
 def fix_mangled_string(s: str) -> str:
@@ -35,9 +49,31 @@ def main(argv: list[str] | None = None) -> int:
         prog="aether-ua",
         description="OmniExecutor Agent CLI: autonomous coding, browser and desktop automation harness",
     )
+    parser.add_argument("--ndjson", action="store_true", help="Emit single-line compact JSON on stdout (auto-enabled when piped)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("doctor", help="Run full multi-organ & constitutional readiness check")
+    p_doc_cmd = sub.add_parser("doctor", help="Run full multi-organ & constitutional readiness check")
+    p_doc_cmd.add_argument("--llm", action="store_true", help="Emit compact agent-oriented diagnostics + caller & context summary")
+    p_doc_cmd.add_argument("--workspace", default=str(ROOT), help="Workspace directory for walk-up .omni/context.json check")
+
+    p_docs = sub.add_parser("docs", help="Offline agent-first reference card (exit codes, playbooks, batch, context)")
+    p_docs.add_argument("--topic", default="overview", choices=["overview", "exit-codes", "playbooks", "batch", "context"], help="Reference topic")
+    p_docs.add_argument("--llm", action="store_true", help="Print compact LLM-optimized reference sheet instead of JSON")
+
+    p_hist = sub.add_parser("history", help="Inspect JSONL run history & resolve @last / @N / @slug references")
+    p_hist.add_argument("action", choices=["list", "resolve"], help="History action")
+    p_hist.add_argument("ref", nargs="?", default="@last", help="Reference token (@last, @last:any, @2, @slug)")
+    p_hist.add_argument("--workspace", default=str(ROOT), help="Workspace containing .omni/history.jsonl")
+    p_hist.add_argument("--limit", type=int, default=20, help="Max entries for list")
+
+    p_batch = sub.add_parser("batch", help="Resumable concurrent YAML/JSON manifest batch runner (with paid/mutative guard)")
+    p_batch.add_argument("action", choices=["run"], help="Batch action")
+    p_batch.add_argument("manifest", help="Path to YAML or JSON batch manifest")
+    p_batch.add_argument("--concurrency", type=int, default=None, help="Max parallel workers (defaults to manifest or 2)")
+    p_batch.add_argument("--retries", type=int, default=1, help="Safe retries per failed job (only when no partial task left behind)")
+    p_batch.add_argument("--fresh", action="store_true", help="Ignore prior .state.json and run all jobs cleanly")
+    p_batch.add_argument("--dry-run", action="store_true", help="Validate all manifest jobs statically with zero execution")
+    p_batch.add_argument("--workspace", default=str(ROOT), help="Workspace directory for jobs")
 
     p_radar = sub.add_parser("radar", help="Run AetherScan + UCIP topological compression")
     p_radar.add_argument("target", nargs="?", default=str(ROOT / "src"))
@@ -142,7 +178,9 @@ def main(argv: list[str] | None = None) -> int:
     p_det.add_argument("--params", default="{}", help="JSON params/variables object")
     p_det.add_argument("--playbook", default=None, help="Playbook name (optional alias for positional arg)")
     p_det.add_argument("--domain", default=None, help="Filter playbooks by domain (code|windows|browser)")
-    p_det.add_argument("--vars", default=None, help="JSON runtime variables object for run-playbook")
+    p_det.add_argument("--vars", default=None, help="JSON runtime variables object (or @last / @N history ref) for run-playbook")
+    p_det.add_argument("--dry-run", action="store_true", help="Run offline static preflight plan validation without executing side effects")
+    p_det.add_argument("--record-history", action="store_true", help="Append run record to workspace .omni/history.jsonl")
 
     p_a2a = sub.add_parser("a2a-serve", help="Run Agent2Agent (A2A) interoperability server or emit AgentCard JSON")
     p_a2a.add_argument("--host", default="127.0.0.1")
@@ -257,6 +295,114 @@ def main(argv: list[str] | None = None) -> int:
     p_wf.add_argument("--store", default="", help="Optional workflow drafts JSON path")
 
     args = parser.parse_args(argv)
+    ndjson_mode = bool(getattr(args, "ndjson", False))
+
+    # Short-circuit upstream broken UNIX pipes immediately (never waste turns/credits)
+    piped = read_piped_stdin() if args.cmd in ("det", "batch", "history") else None
+    if piped and piped.get("kind") == "piped_error":
+        code = int(piped.get("exit_code") or CLIExitCode.TASK_FAILED)
+        emit_cli_result(
+            {"ok": False, "error": piped["error"], "exit_code": code, "propagated_from_pipe": True},
+            compact_ndjson=True if ndjson_mode else None,
+        )
+        return code
+
+    if args.cmd == "docs":
+        exit_codes_doc = {e.name: int(e) for e in CLIExitCode}
+        catalog_doc = [{"code": e.code, "exit_code": int(e.exit_code), "retryable": e.retryable, "message": e.message} for e in CLI_ERROR_CATALOG]
+        topics = {
+            "overview": {
+                "cli": "omni",
+                "caller_agent": detect_caller_agent(),
+                "exit_codes": exit_codes_doc,
+                "pipe_rule": "Non-TTY stdout switches to single-line NDJSON; commentary prints to stderr; downstream commands short-circuit on upstream error.",
+                "subcommands": ["doctor", "docs", "history", "batch", "det", "mission", "shield", "fleet", "mcp-serve", "acp-serve"],
+            },
+            "exit-codes": {"exit_codes": exit_codes_doc, "error_catalog": catalog_doc},
+            "playbooks": {
+                "usage": "omni det run-playbook <name> --vars '{...}' [--dry-run] [--record-history]",
+                "features": ["preflight_playbook static validation + numbered plan_card before Step 1", "gate/passthrough steps (is_gate, gate_halt_when, inject_vars)"],
+            },
+            "batch": {
+                "usage": "omni batch run <manifest.yaml|json> [--concurrency N] [--retries N] [--fresh] [--dry-run]",
+                "safety": ["<manifest>.state.json resumable checkpoint", "needs_attention blocks duplicate mutative/paid retry", "CLIExitCode.BUDGET (4) halts queue cleanly"],
+            },
+            "context": {
+                "files": [".omni/context.json (walk-up project defaults)", ".omni/history.jsonl (append-only run ledger)"],
+                "refs": ["@last", "@last:any", "@N (1-based reverse index)", "@slug (ambiguity fails with exit code 2)"],
+            },
+        }
+        payload = {"ok": True, "topic": args.topic, "data": topics[args.topic]}
+        if args.llm:
+            lines = [f"# omni docs ({args.topic})", json.dumps(topics[args.topic], separators=(",", ":"), ensure_ascii=False)]
+            sys.stdout.write("\n".join(lines) + "\n")
+            return 0
+        emit_cli_result(payload, compact_ndjson=True if ndjson_mode else None)
+        return 0
+
+    if args.cmd == "history":
+        ledger = TaskHistoryLedger(Path(args.workspace).resolve() / ".omni" / "history.jsonl")
+        if args.action == "list":
+            entries = ledger.read_entries(limit=args.limit)
+            emit_cli_result({"ok": True, "count": len(entries), "ledger": str(ledger.path), "entries": entries}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        try:
+            entry = ledger.resolve_reference(args.ref)
+            emit_cli_result({"ok": True, "ref": args.ref, "entry": entry}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        except HistoryRefError as exc:
+            code = exit_code_for_error(exc=exc)
+            emit_cli_result({"ok": False, "code": exc.code, "error": str(exc), "exit_code": code}, compact_ndjson=True if ndjson_mode else None)
+            return code
+
+    if args.cmd == "batch":
+        from am_ua.execution.parametric_playbooks import DEFAULT_PLAYBOOK_ENGINE
+        from am_ua.execution.workspace_tools import WorkspaceTools
+        from am_ua.governance.seal_guard import ConstitutionSealGuard
+        from am_ua.execution.deterministic_offloader import DeterministicTaskOffloader
+
+        ws_batch = Path(args.workspace).resolve()
+        try:
+            runner = BatchManifestRunner(args.manifest)
+            if args.dry_run:
+                def _validate_job(_key: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+                    pb = spec.get("playbook")
+                    if pb:
+                        return DEFAULT_PLAYBOOK_ENGINE.preflight_playbook(str(pb), dict(spec.get("variables") or {}))
+                    has_target = bool(spec.get("rail") or spec.get("objective"))
+                    return {"valid": has_target, "errors": [] if has_target else ["Missing playbook/rail/objective"]}
+
+                plan = runner.dry_run(_validate_job)
+                emit_cli_result(plan, compact_ndjson=True if ndjson_mode else None)
+                return 0 if plan.get("valid") else int(CLIExitCode.USAGE)
+
+            seal_guard = ConstitutionSealGuard()
+
+            def _exec_job(key: str, spec: Dict[str, Any], on_task: Any) -> Dict[str, Any]:
+                job_ws = Path(spec.get("workspace") or ws_batch).resolve()
+                pb = spec.get("playbook")
+                if pb:
+                    tid = f"pb_{key}_{uuid.uuid4().hex[:8]}"
+                    on_task({"task_id": tid, "type": f"playbook:{pb}", "status": "started"})
+                    wt = WorkspaceTools(job_ws, seal_guard)
+                    res = wt.run_playbook({"playbook": str(pb), "variables": dict(spec.get("variables") or {})})
+                    return {"ok": bool(res.get("ok")), "task_id": tid, "output_dir": str(job_ws), "error": res.get("error"), "exit_code": 0 if res.get("ok") else int(CLIExitCode.TASK_FAILED)}
+                rail = spec.get("rail")
+                if rail:
+                    tid = f"rail_{key}_{uuid.uuid4().hex[:8]}"
+                    on_task({"task_id": tid, "type": f"rail:{rail}", "status": "started"})
+                    res = DeterministicTaskOffloader.execute_rail(str(rail), job_ws, params=dict(spec.get("variables") or spec.get("params") or {}))
+                    return {"ok": bool(res.get("ok", True)), "task_id": tid, "output_dir": str(job_ws), "error": res.get("error"), "exit_code": 0 if res.get("ok", True) else int(CLIExitCode.TASK_FAILED)}
+                return {"ok": False, "error": f"Job {key!r} has no playbook or rail", "exit_code": int(CLIExitCode.USAGE)}
+
+            summary = runner.run(_exec_job, concurrency=args.concurrency, retries=args.retries, fresh=args.fresh)
+            emit_cli_result(summary, compact_ndjson=True if ndjson_mode else None)
+            return int(summary.get("exit_code") or 0)
+        except Exception as exc:
+            code = exit_code_for_error(exc=exc)
+            emit_cli_result({"ok": False, "error": str(exc), "exit_code": code}, compact_ndjson=True if ndjson_mode else None)
+            return code
+
     if args.cmd == "route":
         from am_ua.cognition.stage_router import ComplexityQueryAnalyzer, StageSkillHandbook
 
@@ -499,23 +645,64 @@ def main(argv: list[str] | None = None) -> int:
         from am_ua.governance.seal_guard import ConstitutionSealGuard
 
         if args.action == "list":
-            print(json.dumps(DeterministicTaskOffloader.probe_capabilities(), indent=2, ensure_ascii=False))
+            emit_cli_result(DeterministicTaskOffloader.probe_capabilities(), compact_ndjson=True if ndjson_mode else None)
             return 0
         if args.action == "list-playbooks":
-            print(json.dumps({"ok": True, "playbooks": DEFAULT_PLAYBOOK_ENGINE.list_playbooks(domain=args.domain)}, indent=2, ensure_ascii=False))
+            emit_cli_result({"ok": True, "playbooks": DEFAULT_PLAYBOOK_ENGINE.list_playbooks(domain=args.domain)}, compact_ndjson=True if ndjson_mode else None)
             return 0
         ws_det = Path(args.workspace).resolve()
+        ledger = TaskHistoryLedger(ws_det / ".omni" / "history.jsonl")
         if args.action == "run-playbook":
             pb_name = args.playbook or args.rail
-            vars_det = json.loads(args.vars or args.params or "{}")
+            raw_vars = (args.vars or args.params or "{}").strip()
+            try:
+                if raw_vars.startswith("@"):
+                    ref_entry = ledger.resolve_reference(raw_vars)
+                    vars_det = dict(ref_entry.get("variables") or {})
+                else:
+                    vars_det = json.loads(raw_vars)
+                if piped and piped.get("kind") == "piped_json":
+                    pipe_data = piped["data"]
+                    if isinstance(pipe_data.get("variables"), dict):
+                        vars_det = {**pipe_data["variables"], **vars_det}
+                    if piped.get("task_id") and "upstream_task_id" not in vars_det:
+                        vars_det["upstream_task_id"] = piped["task_id"]
+            except Exception as exc:
+                code = exit_code_for_error(exc=exc)
+                emit_cli_result({"ok": False, "error": str(exc), "exit_code": code}, compact_ndjson=True if ndjson_mode else None)
+                return code
+
+            if getattr(args, "dry_run", False):
+                plan = DEFAULT_PLAYBOOK_ENGINE.preflight_playbook(pb_name, vars_det)
+                log_cli_stderr(f"[preflight] {pb_name}: valid={plan['valid']}")
+                emit_cli_result(plan, compact_ndjson=True if ndjson_mode else None)
+                return 0 if plan.get("valid") else int(CLIExitCode.USAGE)
+
             ws_tools = WorkspaceTools(ws_det, ConstitutionSealGuard())
             res_pb = ws_tools.run_playbook({"playbook": pb_name, "variables": vars_det})
-            print(json.dumps(res_pb, indent=2, ensure_ascii=False, default=str))
-            return 0 if res_pb.get("ok", True) else 1
+            tid = f"pb_{uuid.uuid4().hex[:10]}"
+            res_pb.setdefault("task_id", tid)
+            res_pb.setdefault("caller_agent", detect_caller_agent())
+            if getattr(args, "record_history", False):
+                ledger.append(
+                    {
+                        "task_id": tid,
+                        "type": f"playbook:{pb_name}",
+                        "slug": slugify_label(pb_name),
+                        "status": "success" if res_pb.get("ok", True) else "failed",
+                        "variables": vars_det,
+                        "output_dir": str(ws_det),
+                    }
+                )
+            emit_cli_result(res_pb, compact_ndjson=True if ndjson_mode else None)
+            if res_pb.get("ok", True):
+                return 0
+            return int(CLIExitCode.USAGE if res_pb.get("preflight") else CLIExitCode.TASK_FAILED)
+
         params_det = json.loads(args.params or "{}")
         res_det = DeterministicTaskOffloader.execute_rail(args.rail, ws_det, params=params_det)
-        print(json.dumps(res_det, indent=2, ensure_ascii=False, default=str))
-        return 0 if res_det.get("ok", True) else 1
+        emit_cli_result(res_det, compact_ndjson=True if ndjson_mode else None)
+        return 0 if res_det.get("ok", True) else int(CLIExitCode.TASK_FAILED)
 
     if args.cmd == "vault":
         from am_ua.security.blind_vault import BlindSecretVault
@@ -669,7 +856,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "doctor":
         rep = agent.doctor()
-        print(json.dumps(rep, indent=2, ensure_ascii=False))
+        rep["caller_agent"] = detect_caller_agent()
+        ws_ctx = load_omni_context(getattr(args, "workspace", str(ROOT)))
+        rep["workspace_context"] = ws_ctx
+        if getattr(args, "llm", False):
+            rep["exit_codes"] = {e.name: int(e) for e in CLIExitCode}
+            log_cli_stderr(f"[doctor] healthy={rep['homeostasis_healthy']} topology={rep['topology_v2_ok']} caller={rep['caller_agent']}")
+        emit_cli_result(rep, compact_ndjson=True if ndjson_mode else None)
         return 0 if rep["homeostasis_healthy"] and rep["topology_v2_ok"] else 1
 
     if args.cmd == "radar":

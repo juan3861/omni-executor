@@ -30,6 +30,9 @@ class PlaybookStep:
     args_template: Dict[str, Any]
     save_as: str = ""
     on_fail: str = "abort"  # abort | continue
+    is_gate: bool = False
+    gate_halt_when: Optional[Dict[str, Any]] = None
+    inject_vars: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -183,6 +186,111 @@ class ParametricPlaybookEngine:
             )
         return bound
 
+    def preflight_playbook(self, playbook_name: str, variables: Dict[str, Any]) -> Dict[str, Any]:
+        """Offline static validation + numbered plan card across ALL steps before execution.
+
+        Mirrors pre-chain static validation: checks missing variables, unresolved non-dynamic
+        placeholders, and unsafe shell interpolation across the whole graph before Step 1 runs.
+        """
+        if playbook_name not in self._specs:
+            return {
+                "valid": False,
+                "playbook": playbook_name,
+                "errors": [f"Unknown playbook {playbook_name!r}"],
+                "warnings": [],
+                "plan_card": [],
+                "steps": [],
+            }
+        spec = self._specs[playbook_name]
+        errors: List[str] = []
+        warnings: List[str] = []
+        missing = [v for v in spec.required_vars if v not in variables or variables[v] is None]
+        if missing:
+            errors.append(f"Missing required variables: {missing}")
+
+        if playbook_name in self._custom_runners:
+            return {
+                "valid": len(errors) == 0,
+                "playbook": playbook_name,
+                "domain": spec.domain,
+                "errors": errors,
+                "warnings": warnings,
+                "plan_card": [f"1. [custom_runner] {playbook_name}({list(variables.keys())})"],
+                "steps": [{"step_id": "custom_runner", "tool": playbook_name, "args": dict(variables)}],
+                "estimated_tokens_saved": spec.estimated_tokens_saved,
+            }
+
+        # Dynamic keys produced by prior steps (save_as + gate inject_vars + prev.*)
+        dynamic_roots: set[str] = {"prev"}
+        for st in spec.steps:
+            if st.save_as:
+                dynamic_roots.add(st.save_as)
+            for target_var in st.inject_vars.values():
+                dynamic_roots.add(str(target_var))
+
+        ctx: Dict[str, Any] = {**spec.optional_vars, **variables, "vars": dict(variables)}
+        plan_steps: List[Dict[str, Any]] = []
+        plan_card: List[str] = []
+
+        def _collect_refs(node: Any) -> List[str]:
+            refs: List[str] = []
+            if isinstance(node, dict):
+                for v in node.values():
+                    refs.extend(_collect_refs(v))
+            elif isinstance(node, list):
+                for item in node:
+                    refs.extend(_collect_refs(item))
+            elif isinstance(node, str):
+                refs.extend(m.group(1) for m in _VAR_RX.finditer(node))
+            return refs
+
+        for idx, st in enumerate(spec.steps, start=1):
+            refs = _collect_refs(st.args_template)
+            deferred = any(r.split(".", 1)[0] in dynamic_roots for r in refs)
+            step_preview_args: Any = st.args_template
+            if not deferred and not missing:
+                try:
+                    shell_safe = (
+                        st.tool == "run"
+                        and "command" in st.args_template
+                        and "{{verify_cmd}}" not in str(st.args_template.get("command", ""))
+                    )
+                    step_preview_args = _bind_value(st.args_template, ctx, shell_safe=shell_safe)
+                except KeyError as exc:
+                    errors.append(f"Step '{st.step_id}' unresolved variable {exc}")
+                except ValueError as exc:
+                    errors.append(f"Step '{st.step_id}' unsafe parameter: {exc}")
+            elif deferred:
+                # Validate static placeholders when dynamic refs are present
+                for r in refs:
+                    root_key = r.split(".", 1)[0]
+                    if root_key not in dynamic_roots and root_key not in ctx:
+                        errors.append(f"Step '{st.step_id}' unresolved variable '{r}'")
+                warnings.append(f"Step '{st.step_id}' binds dynamically from prior step output")
+
+            gate_tag = " [GATE]" if st.is_gate else ""
+            plan_card.append(f"{idx}. [{st.step_id}{gate_tag}] {st.tool}")
+            plan_steps.append(
+                {
+                    "step_id": st.step_id,
+                    "tool": st.tool,
+                    "is_gate": st.is_gate,
+                    "args": step_preview_args,
+                    "deferred_dynamic": deferred,
+                }
+            )
+
+        return {
+            "valid": len(errors) == 0,
+            "playbook": playbook_name,
+            "domain": spec.domain,
+            "errors": errors,
+            "warnings": warnings,
+            "plan_card": plan_card,
+            "steps": plan_steps,
+            "estimated_tokens_saved": spec.estimated_tokens_saved,
+        }
+
     def execute(
         self,
         playbook_name: str,
@@ -191,17 +299,19 @@ class ParametricPlaybookEngine:
         *,
         prepare_args_fn: Optional[Callable[[str, Dict[str, Any], Any], Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        if playbook_name not in self._specs:
-            return {
+        preflight = self.preflight_playbook(playbook_name, variables)
+        if not preflight["valid"]:
+            resp: Dict[str, Any] = {
                 "ok": False,
-                "error": f"Unknown playbook {playbook_name!r}",
-                "available_playbooks": [p["name"] for p in self.list_playbooks()],
+                "playbook": playbook_name,
+                "error": "; ".join(preflight["errors"]),
+                "preflight": preflight,
             }
-        spec = self._specs[playbook_name]
-        missing = [v for v in spec.required_vars if v not in variables or variables[v] is None]
-        if missing:
-            return {"ok": False, "playbook": playbook_name, "error": f"Missing required variables: {missing}"}
+            if playbook_name not in self._specs:
+                resp["available_playbooks"] = [p["name"] for p in self.list_playbooks()]
+            return resp
 
+        spec = self._specs[playbook_name]
         ctx: Dict[str, Any] = {**spec.optional_vars, **variables, "vars": dict(variables)}
         if playbook_name in self._custom_runners:
             res = dict(self._custom_runners[playbook_name](ctx, ws_tools))
@@ -213,6 +323,9 @@ class ParametricPlaybookEngine:
         trace: List[Dict[str, Any]] = []
         prev: Dict[str, Any] = {}
         overall_ok = True
+        halted_early = False
+        halt_reason = ""
+        injected_ctx: Dict[str, Any] = {}
 
         for st in spec.steps:
             step_ctx = {**ctx, "prev": prev}
@@ -246,6 +359,7 @@ class ParametricPlaybookEngine:
                     "step_id": st.step_id,
                     "tool": st.tool,
                     "ok": step_ok,
+                    "is_gate": st.is_gate,
                     "observation": obs,
                 }
             )
@@ -258,13 +372,27 @@ class ParametricPlaybookEngine:
                 if st.save_as:
                     ctx[st.save_as] = prev
 
+            if st.is_gate and isinstance(obs, dict):
+                for obs_key, target_var in st.inject_vars.items():
+                    if obs_key in obs and obs[obs_key] is not None:
+                        ctx[target_var] = obs[obs_key]
+                        injected_ctx[target_var] = obs[obs_key]
+                halt_cond = st.gate_halt_when or {}
+                should_halt = bool(obs.get("halt_chain") is True) or (
+                    bool(halt_cond) and all(obs.get(k) == v for k, v in halt_cond.items())
+                )
+                if should_halt:
+                    halted_early = True
+                    halt_reason = str(obs.get("halt_reason") or f"Gate step '{st.step_id}' halted chain cleanly")
+                    break
+
             if not step_ok and st.on_fail == "abort":
                 overall_ok = False
                 break
             if not step_ok:
                 overall_ok = False
 
-        return {
+        out_res: Dict[str, Any] = {
             "ok": overall_ok,
             "playbook": playbook_name,
             "domain": spec.domain,
@@ -273,6 +401,12 @@ class ParametricPlaybookEngine:
             "final_observation": prev,
             "trace": trace,
         }
+        if halted_early:
+            out_res["halted_early"] = True
+            out_res["halt_reason"] = halt_reason
+        if injected_ctx:
+            out_res["injected_vars"] = injected_ctx
+        return out_res
 
     # ------------------------------------------------------------------ Built-ins
     def _register_builtins(self) -> None:

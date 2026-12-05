@@ -19,7 +19,7 @@
 2. [Capability Overview](#capability-overview)
 3. [Architecture & Mission Lifecycle](#architecture--mission-lifecycle)
 4. [Quick Start & Environment Configuration](#quick-start--environment-configuration)
-5. [Complete CLI Reference (All 29 Subcommands)](#complete-cli-reference-all-29-subcommands)
+5. [Complete CLI Reference (All 32 Subcommands)](#complete-cli-reference-all-32-subcommands)
 6. [Complete Agent Tool Catalog (All 50 Workspace Tools)](#complete-agent-tool-catalog-all-50-workspace-tools)
 7. [Hierarchical Team Orchestration & Engineering Personas](#hierarchical-team-orchestration--engineering-personas)
 8. [Protocol Integrations (MCP, A2A v0.3, Multi-Channel Gateway & AG-UI SSE)](#protocol-integrations)
@@ -195,15 +195,18 @@ pytest tests -q                # Full automated suite (105 unit & integration te
 
 ---
 
-## Complete CLI Reference (All 29 Subcommands)
+## Complete CLI Reference (All 32 Subcommands)
 
-Every capability is accessible through `.\omni-executor.cmd <command> [args]` (or `python -m am_ua.cli <command>`).
+Every capability is accessible through `.\omni-executor.cmd <command> [args]` (or `python -m am_ua.cli <command>`). Non-TTY `stdout` automatically switches to single-line NDJSON while diagnostic banners route to `stderr`, downstream pipes short-circuit on upstream failure JSON, and exit codes map deterministically (`0` OK, `1` fatal, `2` usage, `3` auth, `4` budget, `5` policy, `6` task failed, `7` network, `8` not found, `9` rate limit).
 
 | Command | Summary | Key Options & Arguments |
 | :--- | :--- | :--- |
-| **`doctor`** | Full readiness audit: single state owner, constitutional SHA-256 seal, topology compliance, native accelerators (`rg`/`ast-grep`/`basedpyright`/`ruff`/`docker`/`gh`), daemon & PR bridge readiness, and host headroom | None (`exit 0` if healthy and topology valid) |
+| **`doctor`** | Full readiness audit: single state owner, constitutional SHA-256 seal, topology compliance, native accelerators (`rg`/`ast-grep`/`basedpyright`/`ruff`/`docker`/`gh`), daemon & PR bridge readiness, caller-agent attribution, walk-up `.omni/context.json`, and host headroom | `[--llm]` `[--workspace DIR]` (`exit 0` if healthy and topology valid) |
+| **`docs`** | Instant offline agent-first reference card covering semantic exit codes, playbooks, resumable batches, and context/history refs | `--topic overview\|exit-codes\|playbooks\|batch\|context` `--llm` |
+| **`history`** | Inspect append-only `.omni/history.jsonl` run ledger and resolve semantic references (`@last`, `@last:any`, `@N`, `@slug`) | `list\|resolve` `[ref]` `--workspace DIR` `--limit N` |
+| **`batch`** | Resumable concurrent YAML/JSON manifest runner with `<manifest>.state.json` checkpointing, mutative/paid task retry guard (`needs_attention`), and budget-limit halt | `run <manifest>` `--concurrency N` `--retries N` `--fresh` `--dry-run` `--workspace DIR` |
 | **`shield`** | Static security scanner covering secrets, MCP configs, hook injection, dangerous permissions, and unsafe code sinks | `[target]` (default repo root); prints JSON score + grade `A`–`F` |
-| **`det`** | Programmable Deterministic Command Hub: list or invoke any of the **220 zero-token deterministic rails** (`ast_syntax_sweep`, `sbfl_ochiai_fault_localize`, `tla_bounded_model_checker`, `raft_partition_self_healer`, `live_silicon_cpu_cache_probe`, `bm25_workspace_fulltext_search`, `electron_asar_manifest_probe`, `v70_omega_220_full_spectrum_gate`, etc.) | `list\|run\|list-playbooks\|run-playbook` `[rail]` `--workspace DIR` `--params JSON` |
+| **`det`** | Programmable Deterministic Command Hub: list or invoke any of the **220 zero-token deterministic rails** and **18 pre-fixed parametric playbooks** with offline `--dry-run` preflight validation and gate steps | `list\|run\|list-playbooks\|run-playbook` `[rail]` `--workspace DIR` `--params JSON` `--vars JSON\|@ref` `--dry-run` `--record-history` |
 | **`fleet`** | Launch `HyperFleet` high-density in-process concurrent agent swarm (`1,000+` agents at `<1 KB` RAM/agent, `SingleFlight` coalescing & USD cap) | `--count N` `--max-usd FLOAT` `--concurrency N` `--objective TEXT` `--workspace DIR` |
 | **`swebench`** | Official SWE-bench instance/prediction validation, Docker Linux runtime routing (`python:2.7-slim`/`3.9-slim`/`3.11-slim`), & deterministic evaluation harness | `validate-predictions\|run` `--predictions PATH` `--workspace DIR` |
 | **`lsp`** | Query `PersistentLSPClient` JSON-RPC 2.0 stdio server (`basedpyright-langserver`/`pyright-langserver`) or AST/typecheck fallback (`diagnostics`, `definition`, `references`, `hover`) | `diagnostics\|definition\|references\|hover` `<target>` `--workspace DIR` `--language LANG` `--line N` `--typecheck` `--external` |
