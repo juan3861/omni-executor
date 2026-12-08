@@ -64,7 +64,9 @@ class WorkspaceTools:
         question_handler: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
         web_search_fn: Optional[Callable[[str, int, str], List[Dict[str, str]]]] = None,
         skill_catalog_store: Optional[Any] = None,
+        strict_read_before_edit: bool = False,
     ) -> None:
+        from am_ua.execution.file_state_and_shadow import FileStateLedger, ShadowGitCheckpointEngine
         from am_ua.execution.mature_tools_pack import BackgroundProcessManager
         from am_ua.security.runtime_taint import RuntimeTaintTracker
 
@@ -89,6 +91,8 @@ class WorkspaceTools:
         self._bg_procs = BackgroundProcessManager()
         self._browser: Any = None
         self._checkpoints: Dict[str, Dict[str, bytes]] = {}
+        self._file_ledger = FileStateLedger(strict_read_before_edit=strict_read_before_edit)
+        self._shadow_git = ShadowGitCheckpointEngine(self.ws)
         self._task_list: List[Dict[str, str]] = []
         self._io_lock = threading.RLock()
         self.taint_tracker = RuntimeTaintTracker(enforce=enforce_taint)
@@ -135,6 +139,7 @@ class WorkspaceTools:
         start = max(1, int(args.get("start_line", 1)))
         end = min(len(lines), int(args.get("end_line", start + 399)))
         numbered = "\n".join(f"{i}: {lines[i - 1]}" for i in range(start, end + 1))
+        self._file_ledger.record_read(p)
         taint = self.taint_tracker.observe_source(str(args["file"]), numbered)
         res: Dict[str, Any] = {"file": args["file"], "total_lines": len(lines), "content": clip(numbered)}
         if taint:
@@ -277,12 +282,17 @@ class WorkspaceTools:
     def write_file(self, args: Dict[str, Any]) -> Dict[str, Any]:
         raw_p = str(args.get("path") or args.get("file") or args.get("file_path") or "")
         p = Path(raw_p) if Path(raw_p).is_absolute() else self.resolve(raw_p)
+        if not bool(args.get("ignore_stale", False)):
+            stale_err = self._file_ledger.check_before_edit(p)
+            if stale_err is not None:
+                return stale_err
         p.parent.mkdir(parents=True, exist_ok=True)
         content = self._strip_fences(str(args["content"]))
         taint_res = self.taint_tracker.check_sink("ws.write_file", content)
         if taint_res["blocked"]:
             raise ConstitutionalViolationError(str(taint_res["violation"]))
         p.write_text(content, encoding="utf-8", newline="\n")
+        self._file_ledger.record_write(p)
         return {
             "written": p.relative_to(self.ws).as_posix(),
             "bytes": p.stat().st_size,
@@ -295,6 +305,10 @@ class WorkspaceTools:
 
         raw_p = str(args.get("path") or args.get("file") or args.get("file_path") or "")
         p = Path(raw_p) if Path(raw_p).is_absolute() else self.resolve(raw_p)
+        if not bool(args.get("ignore_stale", False)):
+            stale_err = self._file_ledger.check_before_edit(p)
+            if stale_err is not None:
+                return stale_err
         text = p.read_text(encoding="utf-8")
         raw_hunks = args.get("hunks")
         if isinstance(raw_hunks, list) and raw_hunks:
@@ -326,6 +340,7 @@ class WorkspaceTools:
             )
             if not fuzzy.get("ok"):
                 raise ValueError(str(fuzzy.get("error") or "Fuzzy search/replace did not match"))
+            self._file_ledger.record_write(p)
             res_f: Dict[str, Any] = {
                 "replaced_in": p.relative_to(self.ws).as_posix(),
                 "hunks_applied": 1,
@@ -334,6 +349,7 @@ class WorkspaceTools:
             }
             return res_f
         p.write_text(working, encoding="utf-8", newline="\n")
+        self._file_ledger.record_write(p)
         res: Dict[str, Any] = {
             "replaced_in": p.relative_to(self.ws).as_posix(),
             "hunks_applied": len(hunks),
@@ -604,7 +620,7 @@ class WorkspaceTools:
     def apply_patch(self, args: Dict[str, Any]) -> Dict[str, Any]:
         from am_ua.execution.mature_tools_pack import apply_patch as _apply_patch
 
-        return _apply_patch(
+        res = _apply_patch(
             self.ws,
             self.resolve,
             self.seal_guard,
@@ -612,6 +628,18 @@ class WorkspaceTools:
             lambda p: self._post_edit_diagnostics(p, workspace=self.ws),
             args,
         )
+        if res.get("ok"):
+            for rel in list(res.get("applied_files") or []):
+                try:
+                    self._file_ledger.record_write(self.resolve(rel))
+                except Exception:
+                    pass
+            for rel in list(res.get("deleted_files") or []):
+                try:
+                    self._file_ledger.clear(self.ws / rel)
+                except Exception:
+                    pass
+        return res
 
     def process_manage(self, args: Dict[str, Any]) -> Dict[str, Any]:
         return self._bg_procs.handle(self.ws, args)
@@ -753,6 +781,14 @@ class WorkspaceTools:
         srv_name = str(args.get("server", "local"))
         if action == "list":
             return self._mcp_hub.list_server_tools(srv_name)
+        if action == "resources":
+            return self._mcp_hub.list_server_resources(srv_name)
+        if action == "read_resource":
+            return self._mcp_hub.read_server_resource(srv_name, str(args.get("uri", "")))
+        if action == "prompts":
+            return self._mcp_hub.list_server_prompts(srv_name)
+        if action == "get_prompt":
+            return self._mcp_hub.get_server_prompt(srv_name, str(args.get("name", "")), args.get("arguments") or {})
         return self._mcp_hub.call_server_tool(
             srv_name,
             str(args["tool"]),
@@ -813,6 +849,9 @@ class WorkspaceTools:
 
     def checkpoint(self, args: Dict[str, Any]) -> Dict[str, Any]:
         name = str(args.get("name", "default")).strip() or "default"
+        shadow_res = self._shadow_git.capture(name)
+        if shadow_res is not None:
+            return shadow_res
         snap: Dict[str, bytes] = {}
         for root, dirs, files in os.walk(self.ws):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
@@ -826,7 +865,7 @@ class WorkspaceTools:
                     continue
         with self._io_lock:
             self._checkpoints[name] = snap
-        return {"ok": True, "checkpoint": name, "files_captured": len(snap)}
+        return {"ok": True, "checkpoint": name, "backend": "memory_snapshot", "files_captured": len(snap)}
 
     def knowledge_query(self, args: Dict[str, Any]) -> Dict[str, Any]:
         if self._knowledge_factory is None:
@@ -1081,6 +1120,10 @@ class WorkspaceTools:
 
     def restore_checkpoint(self, args: Dict[str, Any]) -> Dict[str, Any]:
         name = str(args.get("name", "default")).strip() or "default"
+        shadow_res = self._shadow_git.restore(name)
+        if shadow_res is not None:
+            self._file_ledger.clear()
+            return shadow_res
         with self._io_lock:
             snap = self._checkpoints.get(name)
         if snap is None:
@@ -1091,8 +1134,9 @@ class WorkspaceTools:
             self.seal_guard.assert_write_allowed(fp, actor="agent_loop")
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.write_bytes(data)
+            self._file_ledger.record_write(fp)
             restored.append(rel)
-        return {"ok": True, "checkpoint": name, "restored_files": restored}
+        return {"ok": True, "checkpoint": name, "backend": "memory_snapshot", "restored_files": restored}
 
     def close(self) -> None:
         with self._io_lock:
@@ -1100,6 +1144,11 @@ class WorkspaceTools:
                 self._bg_procs.close_all()
             except Exception:
                 pass
+            if self._mcp_hub is not None and hasattr(self._mcp_hub, "close_all"):
+                try:
+                    self._mcp_hub.close_all()
+                except Exception:
+                    pass
             if self._browser is not None:
                 try:
                     self._browser.close()

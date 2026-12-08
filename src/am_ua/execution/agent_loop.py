@@ -891,7 +891,7 @@ class AgentLoop:
             return ok, prefix + compressed
 
         for turn in range(1, max_turns + 1):
-            messages = self._condense(messages)
+            messages = self._safe_compact_messages(messages)
             has_edits_so_far = any(
                 bool(e.get("ok")) and e.get("tool") in ("write_file", "replace_in_file") for e in tool_log
             )
@@ -1905,6 +1905,73 @@ class AgentLoop:
             f"glob_files, apply the minimal targeted multi-file fix via apply_patch or replace_in_file, and run verify_cmd.]"
         )
         return f"{base_msg}\n{miss_hint}" if miss_hint else base_msg
+
+    @staticmethod
+    def _microcompact_stale_reads(messages: List[Dict[str, Any]], *, min_chars: int = 800) -> List[Dict[str, Any]]:
+        """Supersede older redundant read_file tool outputs when the same file is re-read or mutated later.
+
+        Reduces context rot while preserving assistant/tool_calls IDs cleanly and keeping cache prefix stability.
+        """
+        last_seen_idx: Dict[str, int] = {}
+        file_events: List[Tuple[int, str, bool]] = []  # (idx, path, is_mutation)
+
+        for idx, m in enumerate(messages):
+            if m.get("role") != "tool":
+                continue
+            raw = str(m.get("content") or "")
+            if len(raw) < min_chars and '"written":' not in raw and '"replaced_in":' not in raw:
+                continue
+            try:
+                parsed = json.loads(raw) if raw.lstrip().startswith("{") else None
+            except Exception:
+                parsed = None
+            if isinstance(parsed, dict):
+                if "file" in parsed and "content" in parsed:
+                    fp = str(parsed["file"])
+                    last_seen_idx[fp] = idx
+                    file_events.append((idx, fp, False))
+                elif "written" in parsed or "replaced_in" in parsed:
+                    fp = str(parsed.get("written") or parsed.get("replaced_in"))
+                    last_seen_idx[fp] = idx
+                    file_events.append((idx, fp, True))
+
+        if not file_events:
+            return messages
+        out = [dict(m) for m in messages]
+        for idx, fp, is_mut in file_events:
+            if is_mut:
+                continue
+            if idx < last_seen_idx.get(fp, idx):
+                orig = str(out[idx].get("content") or "")
+                if len(orig) >= min_chars and not orig.startswith("[SUPERSEDED_READ"):
+                    out[idx]["content"] = json.dumps(
+                        {"file": fp, "superseded": True, "chars_saved": len(orig), "note": "SUPERSEDED_BY_NEWER_READ_OR_EDIT"},
+                        separators=(",", ":"),
+                    )
+        return out
+
+    @classmethod
+    def _safe_compact_messages(
+        cls,
+        messages: List[Dict[str, Any]],
+        *,
+        max_chars: int = 45_000,
+        breaker_state: Optional[Dict[str, int]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Circuit-breaker-wrapped two-stage compaction: microcompact stale reads -> tombstone condense."""
+        try:
+            micro = cls._microcompact_stale_reads(messages)
+            return cls._condense(micro, max_chars=max_chars)
+        except Exception:
+            if breaker_state is not None:
+                breaker_state["tripped"] = breaker_state.get("tripped", 0) + 1
+            # Deterministic circuit-breaker fallback: keep system/user head + recent tail cleanly
+            if len(messages) <= 8:
+                return messages
+            tail_idx = max(2, len(messages) - 6)
+            while tail_idx > 2 and messages[tail_idx].get("role") == "tool":
+                tail_idx -= 1
+            return list(messages[:2]) + list(messages[tail_idx:])
 
     @staticmethod
     def _condense(messages: List[Dict[str, Any]], max_chars: int = 45_000) -> List[Dict[str, Any]]:

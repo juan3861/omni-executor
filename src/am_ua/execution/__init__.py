@@ -52,6 +52,11 @@ from .mcp_federation import (
     AetherMindMCPServer,
     MCPFederationHub,
 )
+from .file_state_and_shadow import (
+    FileStamp,
+    FileStateLedger,
+    ShadowGitCheckpointEngine,
+)
 from .modality_router import (
     HybridModalityRouter,
     ModalityDecision,
@@ -107,6 +112,9 @@ __all__ = [
     "WorkflowDraftManager",
     "AetherMindMCPServer",
     "MCPFederationHub",
+    "FileStamp",
+    "FileStateLedger",
+    "ShadowGitCheckpointEngine",
     "HybridModalityRouter",
     "ModalityDecision",
     "ModalityType",

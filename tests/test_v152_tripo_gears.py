@@ -20,19 +20,28 @@ from am_ua.execution.parametric_playbooks import ParametricPlaybookEngine, Playb
 from am_ua.governance.seal_guard import ConstitutionSealGuard
 from am_ua.perception.polyglot_repomap import InterRepoTopologyGate
 from am_ua.runtime import (
+    AdaptiveTaskPoller,
     BatchManifestRunner,
     CLIExitCode,
+    ChainStepRegistry,
+    ChainValidationError,
     HistoryRefError,
     InputDetectError,
     TaskHistoryLedger,
+    build_unified_plan_card,
     classify_cli_inputs,
     detect_caller_agent,
     emit_cli_result,
     exit_code_for_error,
     find_omni_context,
+    generate_shell_completion,
     is_retryable_error,
     load_omni_context,
+    print_terminal_inline_image,
+    probe_endpoints_concurrently,
     read_piped_stdin,
+    resolve_proxy_env,
+    supports_inline_images,
     update_omni_context,
 )
 from am_ua.security.agent_shield import AgentShieldAuditor
@@ -288,6 +297,16 @@ def test_cli_docs_doctor_det_dryrun_and_pipe_propagation(sandbox_dir, capsys):
     assert am_cli.main(["det", "run-playbook", "code_patch_and_verify", "--dry-run", "--workspace", str(ws), "--vars", '{"path":"a.py","old":"1","new":"2","verify_cmd":"pytest"}']) == 0
     preflight = json.loads(capsys.readouterr().out)
     assert preflight["valid"] is True and len(preflight["plan_card"]) == 3
+    assert "unified_card" in preflight and "rendered_text" in preflight["unified_card"]
+
+    assert am_cli.main(["det", "parse-chain", "preflight,lint:src,patch:a.py,test:pytest -q,package:zip"]) == 0
+    chain_out = json.loads(capsys.readouterr().out)
+    assert chain_out["valid"] is True and chain_out["final_artifact"] == "bundle_archive"
+
+    for sh in ("bash", "zsh", "fish", "pwsh"):
+        assert am_cli.main(["completion", sh]) == 0
+        comp_txt = capsys.readouterr().out
+        assert "omni" in comp_txt and "batch" in comp_txt
 
     # Real subprocess UNIX-pipe short-circuit test (verifies stdin pipe contract)
     env = dict(os.environ)
@@ -311,3 +330,83 @@ def test_cli_docs_doctor_det_dryrun_and_pipe_propagation(sandbox_dir, capsys):
     assert topo["ok"] is True, topo.get("violations")
     shield = AgentShieldAuditor().scan_directory(ROOT)
     assert shield.passed is True and shield.grade == "A"
+
+
+def test_wave2_adaptive_watch_concurrent_prober_typed_chain_and_terminal_image(sandbox_dir):
+    ws, _ = sandbox_dir
+
+    # 1. ETA-guided adaptive polling + bounded deadline race
+    fake_clock = [0.0]
+    sleeps: list[float] = []
+    states = iter([
+        {"status": "running", "running_left_time": 10},
+        {"status": "running"},
+        {"status": "success", "output": {"artifact": "ok.glb"}},
+    ])
+
+    def _sleep(sec: float) -> None:
+        sleeps.append(sec)
+        fake_clock[0] += sec
+
+    poller = AdaptiveTaskPoller(min_interval_s=2.0, max_backoff_s=30.0, sleep_fn=_sleep, monotonic_fn=lambda: fake_clock[0])
+    res = poller.poll_up_to(lambda: next(states), timeout_s=60.0)
+    assert res.status == "success" and res.timed_out is False and res.polls == 3
+    assert sleeps[0] == 5.0  # running_left_time(10) * 0.5
+    assert sleeps[1] == 2.0  # reset backoff after ETA
+
+    # Timeout cap returns latest snapshot without crashing
+    res_to = poller.poll_up_to(lambda: {"status": "queued"}, timeout_s=3.0)
+    assert res_to.timed_out is True and res_to.status == "queued"
+
+    # 2. Concurrent region/endpoint prober separates AUTH rejection from unreachable
+    probe_out = probe_endpoints_concurrently(
+        {"cn": "https://cn.example", "ov": "https://ov.example"},
+        lambda reg, _url: {"ok": False, "exit_code": int(CLIExitCode.NETWORK)}
+        if reg == "cn"
+        else {"ok": True, "balance": 100},
+    )
+    assert probe_out["ok"] is True and probe_out["selected_region"] == "ov"
+
+    fail_out = probe_endpoints_concurrently(
+        {"cn": "https://cn.example", "ov": "https://ov.example"},
+        lambda reg, _url: {"ok": False, "exit_code": int(CLIExitCode.AUTH if reg == "ov" else CLIExitCode.NETWORK)},
+    )
+    assert fail_out["ok"] is False
+    assert fail_out["failures"]["ov"] == "rejected"
+    assert fail_out["failures"]["cn"] == "unreachable"
+
+    # Proxy NO_PROXY check
+    p_bypass = resolve_proxy_env("https://localhost:8765/api", env={"HTTPS_PROXY": "http://proxy:8080", "NO_PROXY": "localhost,127.0.0.1"})
+    assert p_bypass["bypassed_by_no_proxy"] is True and p_bypass["selected_proxy"] is None
+    p_active = resolve_proxy_env("https://api.example.com", env={"HTTPS_PROXY": "http://proxy:8080", "NO_PROXY": "localhost"})
+    assert p_active["selected_proxy"] == "http://proxy:8080"
+
+    # 3. Typed chain DSL rejects incompatible transitions & disabled experimental steps locally
+    reg = ChainStepRegistry(env={})
+    with pytest.raises(ChainValidationError):
+        reg.parse_expression("preflight,canary")  # Requires OMNI_EXPERIMENTAL_CANARY=1
+    reg_exp = ChainStepRegistry(env={"OMNI_EXPERIMENTAL_CANARY": "1"})
+    parsed = reg_exp.parse_expression("preflight,lint:src,canary:https://x.local")
+    assert reg_exp.validate_chain(parsed)["valid"] is True
+    with pytest.raises(ChainValidationError):
+        reg.validate_chain(reg.parse_expression("test:pytest,patch:a.py"))  # verification_receipt -> patch mismatch
+
+    # 4. Unified Plan Card & OSC 1337 inline image + shell completion
+    card = build_unified_plan_card(
+        input_summary="@last",
+        resolved_task_id="pb_123",
+        resolved_source_type="playbook",
+        steps=[{"step_id": "rig_check", "tool": "check", "is_gate": True, "deferred_dynamic": True}],
+        deliverables=["verification_receipt"],
+        estimated_tokens_saved=8000,
+    )
+    assert "@last -> pb_123" in card["input_summary"] and "[GATE:" in card["rendered_text"]
+
+    img_file = ws / "preview.png"
+    img_file.write_bytes(b"\x89PNG\r\n\x1a\n")
+    img_buf = io.StringIO()
+    assert supports_inline_images(stdout=type("_TTY", (), {"isatty": lambda s: True})(), env={"TERM_PROGRAM": "WezTerm"}) is True
+    assert print_terminal_inline_image(img_file, stream=img_buf, force=True) is True
+    assert "\x1b]1337;File=" in img_buf.getvalue()
+    assert "complete -F _omni_completions" in generate_shell_completion("bash", ["doctor", "batch"])
+

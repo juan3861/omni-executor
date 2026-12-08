@@ -3,7 +3,7 @@
 > Autonomous software engineering harness with a durable SQLite-WAL execution engine, executable verification oracle (`--verify`), pipe-aware fail-closed command gating, hierarchical multi-wave team orchestrator (`solo_specialist` -> `dev_squad` -> `executive_enterprise_fleet`), self-healing CDP browser engine, closed-loop Windows desktop RPA, AST-sealed adaptive Python skills, and native MCP / A2A v0.3 / AG-UI protocol support.
 
 ## Canonical Documentation
-- [README.md](README.md): Complete user & developer guide covering installation, 32 CLI subcommands, 50 workspace tools, 220 deterministic zero-token rails, 2,600+ SHA-256 verified skills & slash commands, 10 engineering personas, MCP/ACP/A2A/AG-UI integrations, 15 SAST rules, playbooks, benchmarks, and caveats.
+- [README.md](README.md): Complete user & developer guide covering installation, 33 CLI subcommands, 50 workspace tools, 220 deterministic zero-token rails, 2,600+ SHA-256 verified skills & slash commands, 10 engineering personas, MCP/ACP/A2A/AG-UI integrations, 15 SAST rules, playbooks, benchmarks, and caveats.
 - [docs/ENGINEERING_AND_MATH_MANUAL.md](docs/ENGINEERING_AND_MATH_MANUAL.md): Exact mathematical formulations (durable effect fencing, Brier autonomy tiers, PageRank code centrality, RAM worker scaling, Casimir storage pressure, UCB1 evolution, pipe-aware command classification, and two-stage tool probability selection).
 - [CONTRIBUTING.md](CONTRIBUTING.md): Setup, automated verification gate, constitutional seal boundaries, and extension points.
 - [SECURITY.md](SECURITY.md): Defense-in-depth security architecture, secret/SAST rules, symlink protection, and reporting policy.
@@ -18,7 +18,8 @@
 - A2A v0.3 & Channel Gateway: `SubAgentSessionBus.handle_a2a_rpc` / `ingest_channel_event` (`src/am_ua/execution/subagent_bus.py`)
 - Live AG-UI SSE Stream: `--agui-port <port>` (`src/am_ua/cognition/agui_protocol.py`)
 
-## CLI Subcommands (32)
+## CLI Subcommands (33)
+- `completion bash|zsh|fish|pwsh`: Emit static native shell completion scripts for `omni` and `omni-executor`.
 - `docs [--topic overview|exit-codes|playbooks|batch|context] [--llm]`: Offline agent-first reference cards & semantic exit code matrix (`0..9`).
 - `history list|resolve [ref]`: Append-only `.omni/history.jsonl` run ledger resolving `@last`, `@last:any`, `@N`, and `@slug` safely.
 - `batch run <manifest.yaml|json> [--concurrency N] [--retries N] [--fresh] [--dry-run]`: Resumable concurrent manifest executor backed by `<manifest>.state.json` with mutative retry guard (`needs_attention`) and budget-exhaustion halt (`exit 4`).

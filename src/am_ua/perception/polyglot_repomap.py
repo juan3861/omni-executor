@@ -544,6 +544,18 @@ class MCPStdioClient:
             raise RuntimeError(f"MCP error on '{method}': {resp['error']}")
         return dict(resp.get("result", {}))
 
+    def is_alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def ping(self, *, timeout_s: float = 5.0) -> bool:
+        if not self.is_alive():
+            return False
+        try:
+            self.request("ping", {}, timeout_s=timeout_s)
+            return True
+        except Exception:
+            return False
+
     def list_tools(self, *, timeout_s: float = 15.0) -> List[Dict[str, Any]]:
         res = self.request("tools/list", {}, timeout_s=timeout_s)
         return list(res.get("tools", []))
@@ -554,6 +566,26 @@ class MCPStdioClient:
         return self.request(
             "tools/call",
             {"name": name, "arguments": arguments},
+            timeout_s=timeout_s,
+        )
+
+    def list_resources(self, *, timeout_s: float = 15.0) -> List[Dict[str, Any]]:
+        res = self.request("resources/list", {}, timeout_s=timeout_s)
+        return list(res.get("resources", []))
+
+    def read_resource(self, uri: str, *, timeout_s: float = 15.0) -> Dict[str, Any]:
+        return self.request("resources/read", {"uri": uri}, timeout_s=timeout_s)
+
+    def list_prompts(self, *, timeout_s: float = 15.0) -> List[Dict[str, Any]]:
+        res = self.request("prompts/list", {}, timeout_s=timeout_s)
+        return list(res.get("prompts", []))
+
+    def get_prompt(
+        self, name: str, arguments: Optional[Dict[str, Any]] = None, *, timeout_s: float = 15.0
+    ) -> Dict[str, Any]:
+        return self.request(
+            "prompts/get",
+            {"name": name, "arguments": dict(arguments or {})},
             timeout_s=timeout_s,
         )
 

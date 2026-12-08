@@ -139,8 +139,54 @@ class TelegramOutboundAdapter(ChannelOutboundAdapter):
             return {"ok": 200 <= int(resp.status) < 300, "channel": self.name, "status": int(resp.status)}
 
 
+class SlackWebhookOutboundAdapter(ChannelOutboundAdapter):
+    """SSRF-guarded Slack incoming webhook dispatcher."""
+
+    name: str = "slack"
+
+    def __init__(self, webhook_url: Optional[str] = None, *, url_env: str = "OMNI_SLACK_WEBHOOK_URL", allow_local_test: bool = False) -> None:
+        self.webhook_url = (webhook_url or "").strip()
+        self.url_env = url_env
+        self.allow_local_test = allow_local_test
+
+    def send(self, *, recipient: str, text: str, metadata: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        target = self.webhook_url or os.environ.get(self.url_env, "").strip()
+        if not target:
+            return {"ok": False, "channel": self.name, "error": f"Missing {self.url_env}"}
+        if not self.allow_local_test and not _is_public_http_url(target):
+            return {"ok": False, "channel": self.name, "error": "Blocked unsafe or non-public Slack webhook URL"}
+        prefix = f"[{recipient}] " if recipient else ""
+        body = json.dumps({"text": f"{prefix}{str(text)[:3800]}"}).encode("utf-8")
+        req = urllib.request.Request(target, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return {"ok": 200 <= int(resp.status) < 300, "channel": self.name, "status": int(resp.status)}
+
+
+class DiscordWebhookOutboundAdapter(ChannelOutboundAdapter):
+    """SSRF-guarded Discord webhook dispatcher."""
+
+    name: str = "discord"
+
+    def __init__(self, webhook_url: Optional[str] = None, *, url_env: str = "OMNI_DISCORD_WEBHOOK_URL", allow_local_test: bool = False) -> None:
+        self.webhook_url = (webhook_url or "").strip()
+        self.url_env = url_env
+        self.allow_local_test = allow_local_test
+
+    def send(self, *, recipient: str, text: str, metadata: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        target = self.webhook_url or os.environ.get(self.url_env, "").strip()
+        if not target:
+            return {"ok": False, "channel": self.name, "error": f"Missing {self.url_env}"}
+        if not self.allow_local_test and not _is_public_http_url(target):
+            return {"ok": False, "channel": self.name, "error": "Blocked unsafe or non-public Discord webhook URL"}
+        content = f"**{recipient}**: {str(text)[:1900]}" if recipient else str(text)[:2000]
+        body = json.dumps({"content": content}).encode("utf-8")
+        req = urllib.request.Request(target, data=body, headers={"Content-Type": "application/json", "User-Agent": "OmniExecutor-Gateway/15.3"}, method="POST")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return {"ok": 200 <= int(resp.status) < 300, "channel": self.name, "status": int(resp.status)}
+
+
 class OutboundIdempotencyLedger:
-    """SQLite WAL idempotency ledger preventing duplicate outbound deliveries across worker crashes."""
+    """SQLite WAL idempotency ledger + Dead-Letter Queue preventing lost or duplicate deliveries."""
 
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = Path(db_path).resolve()
@@ -155,6 +201,23 @@ class OutboundIdempotencyLedger:
                     recipient TEXT NOT NULL,
                     payload_sha256 TEXT NOT NULL,
                     ts REAL NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS outbound_dlq (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    channel TEXT NOT NULL,
+                    recipient TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    idempotency_key TEXT,
+                    error TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 1,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_ts REAL NOT NULL,
+                    updated_ts REAL NOT NULL
                 )
                 """
             )
@@ -183,6 +246,51 @@ class OutboundIdempotencyLedger:
     def release(self, key: str) -> None:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM outbound_deliveries WHERE idempotency_key = ?", (key,))
+            conn.commit()
+
+    def enqueue_dlq(
+        self,
+        *,
+        channel: str,
+        recipient: str,
+        text: str,
+        metadata: Optional[Dict[str, Any]],
+        idempotency_key: Optional[str],
+        error: str,
+    ) -> int:
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO outbound_dlq(channel, recipient, text, metadata_json, idempotency_key, error, attempts, status, created_ts, updated_ts)
+                VALUES (?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?)
+                """,
+                (channel, recipient, text, json.dumps(metadata or {}, ensure_ascii=False), idempotency_key or "", str(error)[:400], now, now),
+            )
+            conn.commit()
+            return int(cur.lastrowid or 0)
+
+    def list_dlq(self, *, status: str = "pending", limit: int = 50) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, channel, recipient, text, metadata_json, idempotency_key, error, attempts, status, created_ts FROM outbound_dlq WHERE status = ? ORDER BY id ASC LIMIT ?",
+                (status, max(1, int(limit))),
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            out.append({
+                "id": r[0], "channel": r[1], "recipient": r[2], "text": r[3],
+                "metadata": json.loads(r[4] or "{}"), "idempotency_key": r[5] or None,
+                "error": r[6], "attempts": r[7], "status": r[8], "created_ts": r[9],
+            })
+        return out
+
+    def update_dlq(self, dlq_id: int, *, status: str, attempts: int, error: str = "") -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE outbound_dlq SET status = ?, attempts = ?, error = ?, updated_ts = ? WHERE id = ?",
+                (status, attempts, str(error)[:400], time.time(), dlq_id),
+            )
             conn.commit()
 
 
@@ -214,6 +322,8 @@ class AlwaysOnGatewayService:
         self.adapters: Dict[str, ChannelOutboundAdapter] = {
             "outbox": OutboxLedgerAdapter(base / "gateway_outbox.jsonl"),
             "telegram": TelegramOutboundAdapter(),
+            "slack": SlackWebhookOutboundAdapter(),
+            "discord": DiscordWebhookOutboundAdapter(),
         }
         if adapters:
             self.adapters.update(adapters)
@@ -265,13 +375,63 @@ class AlwaysOnGatewayService:
                 }
         try:
             res = adapter.send(recipient=recipient, text=text, metadata=metadata)
-            if idem and not res.get("ok", False):
-                self.idempotency.release(idem)
+            if not res.get("ok", False):
+                if idem:
+                    self.idempotency.release(idem)
+                dlq_id = self.idempotency.enqueue_dlq(
+                    channel=ch, recipient=recipient, text=text, metadata=metadata,
+                    idempotency_key=idem or None, error=str(res.get("error") or "send returned ok=False"),
+                )
+                res["dlq_id"] = dlq_id
             return res
-        except Exception:
+        except Exception as exc:
             if idem:
                 self.idempotency.release(idem)
-            raise
+            dlq_id = self.idempotency.enqueue_dlq(
+                channel=ch, recipient=recipient, text=text, metadata=metadata,
+                idempotency_key=idem or None, error=f"{type(exc).__name__}: {exc}",
+            )
+            return {"ok": False, "channel": ch, "error": f"{type(exc).__name__}: {exc}", "dlq_id": dlq_id}
+
+    def retry_dead_letters(self, *, max_attempts: int = 3, limit: int = 20) -> Dict[str, Any]:
+        """Re-dispatch pending DLQ items cleanly, promoting exhausted items to 'exhausted'."""
+        pending = self.idempotency.list_dlq(status="pending", limit=limit)
+        delivered = 0
+        failed = 0
+        exhausted = 0
+        for item in pending:
+            adapter = self.adapters.get(item["channel"])
+            next_attempts = int(item["attempts"]) + 1
+            if adapter is None:
+                self.idempotency.update_dlq(item["id"], status="exhausted", attempts=next_attempts, error=f"Missing adapter '{item['channel']}'")
+                exhausted += 1
+                continue
+            try:
+                res = adapter.send(recipient=item["recipient"], text=item["text"], metadata=item["metadata"])
+                if res.get("ok"):
+                    self.idempotency.update_dlq(item["id"], status="delivered", attempts=next_attempts)
+                    delivered += 1
+                else:
+                    st = "exhausted" if next_attempts >= max_attempts else "pending"
+                    self.idempotency.update_dlq(item["id"], status=st, attempts=next_attempts, error=str(res.get("error") or "failed"))
+                    exhausted += 1 if st == "exhausted" else 0
+                    failed += 1
+            except Exception as exc:
+                st = "exhausted" if next_attempts >= max_attempts else "pending"
+                self.idempotency.update_dlq(item["id"], status=st, attempts=next_attempts, error=f"{type(exc).__name__}: {exc}")
+                exhausted += 1 if st == "exhausted" else 0
+                failed += 1
+        return {"ok": failed == 0, "processed": len(pending), "delivered": delivered, "failed": failed, "exhausted": exhausted}
+
+    def health_snapshot(self) -> Dict[str, Any]:
+        """Return live daemon queue + DLQ + active outbound channels health telemetry."""
+        return {
+            "ok": True,
+            "queue": self.queue.stats(),
+            "adapters": sorted(self.adapters.keys()),
+            "dlq_pending": len(self.idempotency.list_dlq(status="pending", limit=100)),
+            "dlq_exhausted": len(self.idempotency.list_dlq(status="exhausted", limit=100)),
+        }
 
     def run_cycle(self) -> Dict[str, Any]:
         """Execute one schedule-catchup + worker-claim + optional idempotent outbound reply dispatch cycle."""

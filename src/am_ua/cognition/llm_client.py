@@ -542,6 +542,26 @@ class LLMClient:
         self.calls = 0
 
     # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _parse_retry_after_s(exc: urllib.error.HTTPError, *, max_cap_s: float = 60.0) -> Optional[float]:
+        """Parse numeric Retry-After / X-RateLimit-Reset response header (capped safely)."""
+        hdrs = getattr(exc, "headers", None)
+        if not hdrs:
+            return None
+        for key in ("Retry-After", "retry-after", "x-ratelimit-reset-after", "X-RateLimit-Reset"):
+            raw = hdrs.get(key)
+            if not raw:
+                continue
+            try:
+                val = float(str(raw).strip())
+                if val > 1_000_000_000:  # epoch timestamp
+                    val = max(0.0, val - time.time())
+                if val > 0:
+                    return min(val, max_cap_s)
+            except (TypeError, ValueError):
+                continue
+        return None
+
     def _is_circuit_open(self, name: str) -> bool:
         if name in self._dead:
             return True
@@ -1225,11 +1245,14 @@ class LLMClient:
                                     self._failures[spec.name] = self.breaker_threshold
                                 provider_exhausted = True
                             else:
+                                retry_hint = self._parse_retry_after_s(exc)
                                 with self._lock:
                                     fails = self._failures.get(spec.name, 0) + 1
                                     self._failures[spec.name] = fails
-                                    if fails >= self.breaker_threshold:
-                                        self._cooldown_until[spec.name] = time.monotonic() + self.breaker_cooldown_s
+                                    if retry_hint is not None or fails >= self.breaker_threshold:
+                                        cooldown = max(float(retry_hint or 0.0), self.breaker_cooldown_s if fails >= self.breaker_threshold else 0.0)
+                                        if cooldown > 0:
+                                            self._cooldown_until[spec.name] = time.monotonic() + cooldown
                             model_aborted = True
                             break
                         except (

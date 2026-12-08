@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from am_ua.execution.adaptive_skills import AdaptiveSkillForge
@@ -22,11 +24,25 @@ from am_ua.perception.polyglot_repomap import MCPStdioClient
 
 
 class MCPFederationHub:
-    """Manages connections and tool calls across external MCP stdio servers."""
+    """Persistent session-pooled MCP client hub with auto-reconnect, circuit breaker & full spec support."""
 
-    def __init__(self, config_path: Optional[Path | str] = None) -> None:
+    def __init__(
+        self,
+        config_path: Optional[Path | str] = None,
+        *,
+        persistent: bool = True,
+        failure_threshold: int = 3,
+        cooldown_s: float = 30.0,
+    ) -> None:
         self.config_path = Path(config_path).resolve() if config_path else None
+        self.persistent = persistent
+        self.failure_threshold = max(1, int(failure_threshold))
+        self.cooldown_s = max(1.0, float(cooldown_s))
         self._servers: Dict[str, Dict[str, Any]] = {}
+        self._sessions: Dict[str, MCPStdioClient] = {}
+        self._failures: Dict[str, int] = {}
+        self._circuit_until: Dict[str, float] = {}
+        self._lock = threading.RLock()
         if self.config_path and self.config_path.is_file():
             self._load_config(self.config_path)
 
@@ -47,33 +63,121 @@ class MCPFederationHub:
         cwd: Optional[Path | str] = None,
         env: Optional[Dict[str, str]] = None,
     ) -> None:
-        self._servers[name] = {
-            "command": list(command),
-            "cwd": str(cwd) if cwd else None,
-            "env": dict(env) if env else None,
-        }
+        with self._lock:
+            self._servers[name] = {
+                "command": list(command),
+                "cwd": str(cwd) if cwd else None,
+                "env": dict(env) if env else None,
+            }
 
     def list_servers(self) -> List[str]:
         return sorted(self._servers.keys())
 
-    def list_server_tools(self, server_name: str, *, timeout_s: float = 15.0) -> Dict[str, Any]:
-        if server_name not in self._servers:
-            return {"ok": False, "error": f"Unknown MCP server: {server_name!r}"}
+    def _is_circuit_open(self, server_name: str) -> bool:
+        until = self._circuit_until.get(server_name, 0.0)
+        if until <= 0.0:
+            return False
+        if time.monotonic() >= until:
+            self._circuit_until.pop(server_name, None)
+            self._failures[server_name] = max(0, self.failure_threshold - 1)
+            return False
+        return True
+
+    def _record_success(self, server_name: str) -> None:
+        self._failures[server_name] = 0
+        self._circuit_until.pop(server_name, None)
+
+    def _record_failure(self, server_name: str) -> None:
+        cnt = self._failures.get(server_name, 0) + 1
+        self._failures[server_name] = cnt
+        if cnt >= self.failure_threshold:
+            self._circuit_until[server_name] = time.monotonic() + self.cooldown_s
+
+    def _get_or_start_client(self, server_name: str, *, timeout_s: float) -> MCPStdioClient:
         spec = self._servers[server_name]
+        if self.persistent:
+            existing = self._sessions.get(server_name)
+            if existing is not None and existing.is_alive():
+                return existing
+            if existing is not None:
+                try:
+                    existing.close()
+                except Exception:
+                    pass
+                self._sessions.pop(server_name, None)
+
         client = MCPStdioClient(
             spec["command"],
             cwd=spec["cwd"],
             env=spec["env"],
             startup_timeout_s=timeout_s,
         )
-        try:
-            client.start()
-            tools = client.list_tools(timeout_s=timeout_s)
-            return {"ok": True, "server": server_name, "tools": tools}
-        except Exception as exc:
-            return {"ok": False, "server": server_name, "error": str(exc)}
-        finally:
-            client.close()
+        client.start()
+        if self.persistent:
+            self._sessions[server_name] = client
+        return client
+
+    def close_server(self, server_name: str) -> bool:
+        with self._lock:
+            client = self._sessions.pop(server_name, None)
+        if client is None:
+            return False
+        client.close()
+        return True
+
+    def close_all(self) -> int:
+        with self._lock:
+            names = list(self._sessions.keys())
+        closed = 0
+        for name in names:
+            if self.close_server(name):
+                closed += 1
+        return closed
+
+    def _run_with_session(
+        self,
+        server_name: str,
+        op_fn: Callable[[MCPStdioClient], Dict[str, Any]],
+        *,
+        timeout_s: float,
+    ) -> Dict[str, Any]:
+        if server_name not in self._servers:
+            return {"ok": False, "error": f"Unknown MCP server: {server_name!r}"}
+        with self._lock:
+            if self._is_circuit_open(server_name):
+                return {"ok": False, "server": server_name, "error": "circuit_open", "circuit_open": True}
+            for attempt in range(2):
+                client: Optional[MCPStdioClient] = None
+                try:
+                    client = self._get_or_start_client(server_name, timeout_s=timeout_s)
+                    out = op_fn(client)
+                    self._record_success(server_name)
+                    return out
+                except Exception as exc:
+                    self._close_or_evict(server_name, client)
+                    if attempt == 0 and self.persistent:
+                        continue
+                    self._record_failure(server_name)
+                    return {"ok": False, "server": server_name, "error": str(exc)}
+                finally:
+                    if not self.persistent and client is not None:
+                        client.close()
+        return {"ok": False, "server": server_name, "error": "unreachable"}
+
+    def _close_or_evict(self, server_name: str, client: Optional[MCPStdioClient]) -> None:
+        self._sessions.pop(server_name, None)
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    def list_server_tools(self, server_name: str, *, timeout_s: float = 15.0) -> Dict[str, Any]:
+        return self._run_with_session(
+            server_name,
+            lambda c: {"ok": True, "server": server_name, "tools": c.list_tools(timeout_s=timeout_s)},
+            timeout_s=timeout_s,
+        )
 
     def call_server_tool(
         self,
@@ -83,23 +187,67 @@ class MCPFederationHub:
         *,
         timeout_s: float = 30.0,
     ) -> Dict[str, Any]:
-        if server_name not in self._servers:
-            return {"ok": False, "error": f"Unknown MCP server: {server_name!r}"}
-        spec = self._servers[server_name]
-        client = MCPStdioClient(
-            spec["command"],
-            cwd=spec["cwd"],
-            env=spec["env"],
-            startup_timeout_s=timeout_s,
+        res = self._run_with_session(
+            server_name,
+            lambda c: {
+                "ok": True,
+                "server": server_name,
+                "tool": tool_name,
+                "result": c.call_tool(tool_name, arguments or {}, timeout_s=timeout_s),
+            },
+            timeout_s=timeout_s,
         )
-        try:
-            client.start()
-            res = client.call_tool(tool_name, arguments or {}, timeout_s=timeout_s)
-            return {"ok": True, "server": server_name, "tool": tool_name, "result": res}
-        except Exception as exc:
-            return {"ok": False, "server": server_name, "tool": tool_name, "error": str(exc)}
-        finally:
-            client.close()
+        if not res.get("ok") and "tool" not in res:
+            res["tool"] = tool_name
+        return res
+
+    def list_server_resources(self, server_name: str, *, timeout_s: float = 15.0) -> Dict[str, Any]:
+        return self._run_with_session(
+            server_name,
+            lambda c: {"ok": True, "server": server_name, "resources": c.list_resources(timeout_s=timeout_s)},
+            timeout_s=timeout_s,
+        )
+
+    def read_server_resource(self, server_name: str, uri: str, *, timeout_s: float = 15.0) -> Dict[str, Any]:
+        return self._run_with_session(
+            server_name,
+            lambda c: {"ok": True, "server": server_name, "uri": uri, "result": c.read_resource(uri, timeout_s=timeout_s)},
+            timeout_s=timeout_s,
+        )
+
+    def list_server_prompts(self, server_name: str, *, timeout_s: float = 15.0) -> Dict[str, Any]:
+        return self._run_with_session(
+            server_name,
+            lambda c: {"ok": True, "server": server_name, "prompts": c.list_prompts(timeout_s=timeout_s)},
+            timeout_s=timeout_s,
+        )
+
+    def get_server_prompt(
+        self,
+        server_name: str,
+        name: str,
+        arguments: Optional[Dict[str, Any]] = None,
+        *,
+        timeout_s: float = 15.0,
+    ) -> Dict[str, Any]:
+        return self._run_with_session(
+            server_name,
+            lambda c: {
+                "ok": True,
+                "server": server_name,
+                "prompt": name,
+                "result": c.get_prompt(name, arguments or {}, timeout_s=timeout_s),
+            },
+            timeout_s=timeout_s,
+        )
+
+    def session_status(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "persistent": self.persistent,
+                "active_sessions": {n: c.is_alive() for n, c in self._sessions.items()},
+                "open_circuits": {n: True for n in list(self._servers) if self._is_circuit_open(n)},
+            }
 
 
 class AetherMindMCPServer:
@@ -233,10 +381,10 @@ class AetherMindMCPServer:
                 "id": req_id,
                 "result": {
                     "protocolVersion": "2024-11-05",
-                    "capabilities": {"tools": {}},
+                    "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                     "serverInfo": {
                         "name": "omni-executor-mcp",
-                        "version": "3.4.0",
+                        "version": "3.5.0",
                     },
                 },
             }
@@ -250,6 +398,82 @@ class AetherMindMCPServer:
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {"tools": tools_list},
+            }
+
+        if method == "resources/list":
+            resources = [
+                {
+                    "uri": "omni://skills/catalog",
+                    "name": "Adaptive Skills Catalog",
+                    "description": "JSON list of SHA-256 sealed Python skills registered on this server.",
+                    "mimeType": "application/json",
+                },
+                {
+                    "uri": "omni://system/capabilities",
+                    "name": "MCP Server Capabilities",
+                    "description": "Registered tool names and PC automation probe summary.",
+                    "mimeType": "application/json",
+                },
+            ]
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": resources}}
+
+        if method == "resources/read":
+            params = msg.get("params") or {}
+            uri = str(params.get("uri", ""))
+            if uri == "omni://skills/catalog":
+                content_obj: Any = {"skills": self.skill_forge.list_skills()}
+            elif uri == "omni://system/capabilities":
+                content_obj = {"tools": sorted(self._tools.keys()), "pc": self.pc_engine.probe_capabilities()}
+            else:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown resource URI: {uri}"}}
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "contents": [
+                        {
+                            "uri": uri,
+                            "mimeType": "application/json",
+                            "text": json.dumps(content_obj, ensure_ascii=False, default=str),
+                        }
+                    ]
+                },
+            }
+
+        if method == "prompts/list":
+            prompts = [
+                {
+                    "name": "strict_tdd_fix",
+                    "description": "Execute a test-driven repair loop gated by an acceptance verification command.",
+                    "arguments": [{"name": "verify_cmd", "required": True}],
+                },
+                {
+                    "name": "security_audit",
+                    "description": "Run AgentShield and inspect workspace taint & seal integrity.",
+                    "arguments": [{"name": "path", "required": False}],
+                },
+            ]
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"prompts": prompts}}
+
+        if method == "prompts/get":
+            params = msg.get("params") or {}
+            pname = str(params.get("name", ""))
+            pargs = dict(params.get("arguments") or {})
+            if pname == "strict_tdd_fix":
+                vcmd = str(pargs.get("verify_cmd") or "python -m pytest -q")
+                text_msg = f"Read target files first, apply minimal surgical edits, then verify via `{vcmd}`."
+            elif pname == "security_audit":
+                tgt = str(pargs.get("path") or ".")
+                text_msg = f"Run am_security_shield on `{tgt}`, verify seal integrity, and report findings with evidence."
+            else:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown prompt: {pname}"}}
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "description": pname,
+                    "messages": [{"role": "user", "content": {"type": "text", "text": text_msg}}],
+                },
             }
 
         if method == "tools/call":

@@ -32,6 +32,14 @@ from am_ua.runtime.agentic_cli_io import (
     slugify_label,
 )
 from am_ua.runtime.batch_manifest import BatchManifestRunner
+from am_ua.runtime.chain_and_watch import (
+    ChainStepRegistry,
+    ChainValidationError,
+    build_unified_plan_card,
+    generate_shell_completion,
+    resolve_proxy_env,
+    supports_inline_images,
+)
 
 
 def fix_mangled_string(s: str) -> str:
@@ -59,6 +67,9 @@ def main(argv: list[str] | None = None) -> int:
     p_docs = sub.add_parser("docs", help="Offline agent-first reference card (exit codes, playbooks, batch, context)")
     p_docs.add_argument("--topic", default="overview", choices=["overview", "exit-codes", "playbooks", "batch", "context"], help="Reference topic")
     p_docs.add_argument("--llm", action="store_true", help="Print compact LLM-optimized reference sheet instead of JSON")
+
+    p_comp = sub.add_parser("completion", help="Print static shell completion script (bash|zsh|fish|pwsh)")
+    p_comp.add_argument("shell", choices=["bash", "zsh", "fish", "pwsh"], help="Target shell")
 
     p_hist = sub.add_parser("history", help="Inspect JSONL run history & resolve @last / @N / @slug references")
     p_hist.add_argument("action", choices=["list", "resolve"], help="History action")
@@ -172,8 +183,8 @@ def main(argv: list[str] | None = None) -> int:
     p_shield.add_argument("target", nargs="?", default=str(ROOT))
 
     p_det = sub.add_parser("det", help="Programmable Deterministic Command Hub (rails & parametric playbooks)")
-    p_det.add_argument("action", choices=["list", "run", "list-playbooks", "run-playbook"], help="List or execute deterministic rails or parametric playbooks")
-    p_det.add_argument("rail", nargs="?", default="list_capabilities", help="Deterministic rail or playbook name")
+    p_det.add_argument("action", choices=["list", "run", "list-playbooks", "run-playbook", "parse-chain"], help="List or execute deterministic rails, playbooks, or typed chain DSL")
+    p_det.add_argument("rail", nargs="?", default="list_capabilities", help="Deterministic rail, playbook name, or compact chain expr")
     p_det.add_argument("--workspace", default=str(ROOT), help="Target workspace directory")
     p_det.add_argument("--params", default="{}", help="JSON params/variables object")
     p_det.add_argument("--playbook", default=None, help="Playbook name (optional alias for positional arg)")
@@ -306,6 +317,27 @@ def main(argv: list[str] | None = None) -> int:
             compact_ndjson=True if ndjson_mode else None,
         )
         return code
+
+    if args.cmd == "completion":
+        subaction_map = {
+            "det": ["list", "run", "list-playbooks", "run-playbook", "parse-chain"],
+            "batch": ["run"],
+            "history": ["list", "resolve"],
+            "skills": ["list", "search", "run", "view", "bootstrap", "catalog-sync", "catalog-stats", "catalog-search", "catalog-load", "commands"],
+            "daemon": ["enqueue", "stats", "claim", "run-once", "recover", "drain", "serve"],
+            "lsp": ["diagnostics", "definition", "references", "hover"],
+            "pr": ["audit", "create", "check"],
+            "browser": ["observe", "act", "extract"],
+            "pc": ["probe", "windows", "observe", "find", "clipboard", "processes", "port"],
+            "workflow": ["draft", "test", "publish", "list", "troubleshoot"],
+            "vault": ["add", "list", "revoke"],
+            "schedule": ["add", "list", "pause", "resume", "tick"],
+            "memory": ["list", "delete", "firewall-stats"],
+        }
+        script_txt = generate_shell_completion(args.shell, list(sub.choices.keys()), subaction_map)
+        sys.stdout.write(script_txt)
+        sys.stdout.flush()
+        return 0
 
     if args.cmd == "docs":
         exit_codes_doc = {e.name: int(e) for e in CLIExitCode}
@@ -650,14 +682,31 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "list-playbooks":
             emit_cli_result({"ok": True, "playbooks": DEFAULT_PLAYBOOK_ENGINE.list_playbooks(domain=args.domain)}, compact_ndjson=True if ndjson_mode else None)
             return 0
+        if args.action == "parse-chain":
+            reg = ChainStepRegistry()
+            try:
+                parsed = reg.parse_expression(args.rail)
+                validated = reg.validate_chain(parsed)
+                card = build_unified_plan_card(
+                    input_summary=args.rail,
+                    steps=validated["steps"],
+                    deliverables=[validated["final_artifact"]],
+                )
+                emit_cli_result({"ok": True, **validated, "plan_card": card}, compact_ndjson=True if ndjson_mode else None)
+                return 0
+            except ChainValidationError as exc:
+                emit_cli_result({"ok": False, "error": str(exc), "exit_code": int(CLIExitCode.USAGE)}, compact_ndjson=True if ndjson_mode else None)
+                return int(CLIExitCode.USAGE)
         ws_det = Path(args.workspace).resolve()
         ledger = TaskHistoryLedger(ws_det / ".omni" / "history.jsonl")
         if args.action == "run-playbook":
             pb_name = args.playbook or args.rail
             raw_vars = (args.vars or args.params or "{}").strip()
+            resolved_ref_id: str | None = None
             try:
                 if raw_vars.startswith("@"):
                     ref_entry = ledger.resolve_reference(raw_vars)
+                    resolved_ref_id = str(ref_entry.get("task_id") or "") or None
                     vars_det = dict(ref_entry.get("variables") or {})
                 else:
                     vars_det = json.loads(raw_vars)
@@ -674,6 +723,13 @@ def main(argv: list[str] | None = None) -> int:
 
             if getattr(args, "dry_run", False):
                 plan = DEFAULT_PLAYBOOK_ENGINE.preflight_playbook(pb_name, vars_det)
+                plan["unified_card"] = build_unified_plan_card(
+                    input_summary=raw_vars if raw_vars.startswith("@") else pb_name,
+                    resolved_task_id=resolved_ref_id,
+                    steps=plan.get("steps") or [],
+                    estimated_tokens_saved=int(plan.get("estimated_tokens_saved") or 0),
+                    warnings=plan.get("warnings") or [],
+                )
                 log_cli_stderr(f"[preflight] {pb_name}: valid={plan['valid']}")
                 emit_cli_result(plan, compact_ndjson=True if ndjson_mode else None)
                 return 0 if plan.get("valid") else int(CLIExitCode.USAGE)
@@ -859,6 +915,11 @@ def main(argv: list[str] | None = None) -> int:
         rep["caller_agent"] = detect_caller_agent()
         ws_ctx = load_omni_context(getattr(args, "workspace", str(ROOT)))
         rep["workspace_context"] = ws_ctx
+        rep["proxy_env"] = resolve_proxy_env()
+        rep["terminal"] = {
+            "tty": bool(sys.stdout.isatty()),
+            "inline_images_supported": supports_inline_images(),
+        }
         if getattr(args, "llm", False):
             rep["exit_codes"] = {e.name: int(e) for e in CLIExitCode}
             log_cli_stderr(f"[doctor] healthy={rep['homeostasis_healthy']} topology={rep['topology_v2_ok']} caller={rep['caller_agent']}")
