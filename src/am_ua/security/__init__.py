@@ -23,6 +23,12 @@ from .runtime_taint import (
     check_taint,
     detect_taint,
 )
+from .secret_redactor import (
+    DEFAULT_SECRET_REDACTOR,
+    DEFAULT_SECRET_RULES,
+    GlobalSecretRedactor,
+    redact_secrets,
+)
 
 __all__ = [
     "ApprovalRequestCard",
@@ -30,7 +36,10 @@ __all__ = [
     "AuthenticatedEnvelopeManager",
     "BlindSecretVault",
     "BlindVaultMetadata",
+    "DEFAULT_SECRET_REDACTOR",
+    "DEFAULT_SECRET_RULES",
     "EnvelopeTamperedError",
+    "GlobalSecretRedactor",
     "IntentAuthorityChecker",
     "PermissionCheckDecision",
     "ReplayAttackError",
@@ -43,4 +52,5 @@ __all__ = [
     "TaintSet",
     "check_taint",
     "detect_taint",
+    "redact_secrets",
 ]

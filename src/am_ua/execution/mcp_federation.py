@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from am_ua.execution.adaptive_skills import AdaptiveSkillForge
 from am_ua.execution.pc_automation import PCAutomationEngine
 from am_ua.perception.polyglot_repomap import MCPStdioClient
+from am_ua.security.secret_redactor import DEFAULT_SECRET_REDACTOR
 
 
 class MCPFederationHub:
@@ -187,16 +188,15 @@ class MCPFederationHub:
         *,
         timeout_s: float = 30.0,
     ) -> Dict[str, Any]:
-        res = self._run_with_session(
-            server_name,
-            lambda c: {
-                "ok": True,
-                "server": server_name,
-                "tool": tool_name,
-                "result": c.call_tool(tool_name, arguments or {}, timeout_s=timeout_s),
-            },
-            timeout_s=timeout_s,
-        )
+        def _run_call(c: MCPStdioClient) -> Dict[str, Any]:
+            raw = c.call_tool(tool_name, arguments or {}, timeout_s=timeout_s)
+            scrubbed, hits = DEFAULT_SECRET_REDACTOR.redact_structure(raw)
+            out_d: Dict[str, Any] = {"ok": True, "server": server_name, "tool": tool_name, "result": scrubbed}
+            if hits:
+                out_d["redacted_secrets"] = hits
+            return out_d
+
+        res = self._run_with_session(server_name, _run_call, timeout_s=timeout_s)
         if not res.get("ok") and "tool" not in res:
             res["tool"] = tool_name
         return res
@@ -209,11 +209,15 @@ class MCPFederationHub:
         )
 
     def read_server_resource(self, server_name: str, uri: str, *, timeout_s: float = 15.0) -> Dict[str, Any]:
-        return self._run_with_session(
-            server_name,
-            lambda c: {"ok": True, "server": server_name, "uri": uri, "result": c.read_resource(uri, timeout_s=timeout_s)},
-            timeout_s=timeout_s,
-        )
+        def _read_res(c: MCPStdioClient) -> Dict[str, Any]:
+            raw = c.read_resource(uri, timeout_s=timeout_s)
+            scrubbed, hits = DEFAULT_SECRET_REDACTOR.redact_structure(raw)
+            out_d: Dict[str, Any] = {"ok": True, "server": server_name, "uri": uri, "result": scrubbed}
+            if hits:
+                out_d["redacted_secrets"] = hits
+            return out_d
+
+        return self._run_with_session(server_name, _read_res, timeout_s=timeout_s)
 
     def list_server_prompts(self, server_name: str, *, timeout_s: float = 15.0) -> Dict[str, Any]:
         return self._run_with_session(

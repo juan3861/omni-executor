@@ -30,6 +30,13 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
+from am_ua.gui.browser_enhancements import (
+    BrowserTabDownloadCoordinator,
+    capture_ax_summary,
+    capture_page_info,
+    wait_for_document_root,
+)
+
 
 PAYMENT_TRIGGER_RE = re.compile(
     r"\b(pay\s+now|place\s+order|complete\s+purchase|confirm\s+payment|submit\s+payment|"
@@ -140,6 +147,7 @@ class CDPIndexedBrowser:
         from am_ua.execution.playbook_compiler import SelfHealingSelectorCache
 
         self.selector_cache = SelfHealingSelectorCache(self.artifact_dir / "healed_selectors.json")
+        self._tab_dl = BrowserTabDownloadCoordinator(self.artifact_dir)
 
     def heal_selector_from_elements(
         self,
@@ -181,8 +189,12 @@ class CDPIndexedBrowser:
             headless=self.headless,
             args=["--disable-blink-features=AutomationControlled"],
         )
-        self._context = self._browser.new_context(viewport={"width": 1280, "height": 800})
+        self._context = self._browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True)
         self._page = self._context.new_page()
+        try:
+            self._page.on("download", lambda d: self._tab_dl.record_download(d))
+        except Exception:
+            pass
         return self._page
 
     @staticmethod
@@ -232,7 +244,7 @@ class CDPIndexedBrowser:
                     return False, f"Host '{host}' is blocked by prohibited_domains ('{pat}')"
         return True, ""
 
-    def observe(self, url: Optional[str] = None, *, wait_ms: int = 200, force_reload: bool = False) -> Dict[str, Any]:
+    def observe(self, url: Optional[str] = None, *, wait_ms: int = 200, force_reload: bool = False, include_ax: bool = False) -> Dict[str, Any]:
         """Navigate (if `url` given and not already at destination), index all interactive DOM elements `[1..N]`, and save F12 + Visual proof."""
         if url:
             allowed, reason = self.is_url_allowed(str(url).strip())
@@ -252,6 +264,7 @@ class CDPIndexedBrowser:
             should_navigate = force_reload or not cur_url or (_norm(cur_url) != _norm(target_url))
             if should_navigate:
                 page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+                wait_for_document_root(lambda js: page.evaluate(js), timeout_s=4.0)
         if wait_ms > 0:
             page.wait_for_timeout(wait_ms)
 
@@ -299,6 +312,8 @@ class CDPIndexedBrowser:
             "visual_screenshot_path": str(png_path),
             "visual_screenshot_bytes": png_path.stat().st_size,
         }
+        if include_ax:
+            obs["ax_summary"] = capture_ax_summary(page)
         self.last_observation = obs
         return obs
 
@@ -407,6 +422,35 @@ class CDPIndexedBrowser:
                 return {"ok": False, "blocked_by_domain_guard": True, "action": act_name, "url": dest, "error": reason}
             obs = self.observe(url=dest)
             return {"ok": True, "action": act_name, "observation": obs}
+
+        if act_name == "page_info":
+            return {"ok": True, "action": act_name, **capture_page_info(self._ensure_page())}
+
+        if act_name == "list_tabs":
+            p = self._ensure_page()
+            return {"ok": True, "tabs": self._tab_dl.list_tabs(self._context, p)}
+
+        if act_name == "new_tab":
+            dest = str(url or target or "about:blank")
+            allowed, reason = self.is_url_allowed(dest)
+            if not allowed:
+                return {"ok": False, "blocked_by_domain_guard": True, "action": act_name, "url": dest, "error": reason}
+            self._ensure_page()
+            new_p = self._context.new_page()
+            self._page = new_p
+            return {"ok": True, "action": act_name, "observation": self.observe(url=dest if dest != "about:blank" else None)}
+
+        if act_name == "switch_tab":
+            self._ensure_page()
+            pages = list(getattr(self._context, "pages", []) or [])
+            t_idx = int(idx) if idx is not None else 0
+            if not (0 <= t_idx < len(pages)):
+                return {"ok": False, "error": f"Tab index {t_idx} out of range (0..{max(0, len(pages) - 1)})"}
+            self._page = pages[t_idx]
+            return {"ok": True, "action": act_name, "observation": self.observe(wait_ms=50)}
+
+        if act_name == "list_downloads":
+            return {"ok": True, "downloads": list(self._tab_dl.downloads)}
 
         page = self._ensure_page()
 

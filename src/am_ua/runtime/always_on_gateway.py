@@ -26,6 +26,7 @@ from am_ua.runtime.daemon_queue import DurableDaemonQueue
 from am_ua.runtime.daemon_worker import DurableDaemonWorker
 from am_ua.runtime.scheduler_receipts import RecurringScheduleStore
 from am_ua.security.intent_authority import AuthorityScope, IntentAuthorityChecker
+from am_ua.security.secret_redactor import DEFAULT_SECRET_REDACTOR
 
 
 def _is_public_http_url(url: str) -> bool:
@@ -354,18 +355,19 @@ class AlwaysOnGatewayService:
         metadata: Optional[Dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Send an outbound reply strictly after `IntentAuthorityChecker` + `OutboundIdempotencyLedger` checks."""
+        """Send an outbound reply strictly after `IntentAuthorityChecker`, `GlobalSecretRedactor` & `OutboundIdempotencyLedger` checks."""
         ch = (channel or "outbox").strip().lower()
         adapter = self.adapters.get(ch)
         if adapter is None:
             return {"ok": False, "error": f"Unknown outbound channel adapter '{ch}'"}
+        clean_text, redacted_rules = DEFAULT_SECRET_REDACTOR.redact_text(str(text))
         checker = IntentAuthorityChecker(AuthorityScope.from_user_objective(authorized_objective, source="trusted_schedule"))
-        dec = checker.check_action("channel_send", {"channel": ch, "recipient_id": recipient, "content": text})
+        dec = checker.check_action("channel_send", {"channel": ch, "recipient_id": recipient, "content": clean_text})
         if not dec.allowed and ch != "outbox":
             return {"ok": False, "blocked_by_intent_authority": True, "reason": dec.reason}
         idem = str(idempotency_key).strip() if idempotency_key else ""
         if idem:
-            if not self.idempotency.try_acquire(idem, channel=ch, recipient=recipient, text=text):
+            if not self.idempotency.try_acquire(idem, channel=ch, recipient=recipient, text=clean_text):
                 return {
                     "ok": True,
                     "channel": ch,
@@ -374,12 +376,14 @@ class AlwaysOnGatewayService:
                     "idempotency_key": idem,
                 }
         try:
-            res = adapter.send(recipient=recipient, text=text, metadata=metadata)
+            res = adapter.send(recipient=recipient, text=clean_text, metadata=metadata)
+            if redacted_rules and isinstance(res, dict):
+                res["redacted_secrets"] = redacted_rules
             if not res.get("ok", False):
                 if idem:
                     self.idempotency.release(idem)
                 dlq_id = self.idempotency.enqueue_dlq(
-                    channel=ch, recipient=recipient, text=text, metadata=metadata,
+                    channel=ch, recipient=recipient, text=clean_text, metadata=metadata,
                     idempotency_key=idem or None, error=str(res.get("error") or "send returned ok=False"),
                 )
                 res["dlq_id"] = dlq_id
@@ -388,7 +392,7 @@ class AlwaysOnGatewayService:
             if idem:
                 self.idempotency.release(idem)
             dlq_id = self.idempotency.enqueue_dlq(
-                channel=ch, recipient=recipient, text=text, metadata=metadata,
+                channel=ch, recipient=recipient, text=clean_text, metadata=metadata,
                 idempotency_key=idem or None, error=f"{type(exc).__name__}: {exc}",
             )
             return {"ok": False, "channel": ch, "error": f"{type(exc).__name__}: {exc}", "dlq_id": dlq_id}

@@ -119,6 +119,8 @@ class AgentRunResult:
     stage_routing_history: Optional[List[Dict[str, Any]]] = None
     approval_cards: Optional[List[Dict[str, Any]]] = None
     audit_receipt: Optional[Dict[str, Any]] = None
+    finish_reason: str = "completed"
+    budget_watchdog: Optional[Dict[str, Any]] = None
 
 
 from am_ua.execution.loop_policies import (
@@ -531,13 +533,26 @@ class AgentLoop:
         ace_context_rules: Optional[str] = None,
         allow_frontier: bool = False,
         enable_intent_authority: bool = True,
+        max_cost_usd: Optional[float] = None,
+        max_consecutive_mistakes: int = 8,
+        event_subscribers: Optional[Sequence[Callable[[Dict[str, Any]], None]]] = None,
     ) -> AgentRunResult:
         from am_ua.cognition.stage_router import ComplexityQueryAnalyzer, StageSkillHandbook
+        from am_ua.execution.agent_events import AgentRuntimeEventBus, ExecutionBudgetWatchdog
         from am_ua.execution.wasm_sandbox import WasmSandboxRunner
         from am_ua.perception.efficiency_telemetry import EfficiencyTracker
         from am_ua.security.intent_authority import AuthorityScope, IntentAuthorityChecker
 
         mission_id = mission_id or f"agent-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
+        rt_events = AgentRuntimeEventBus()
+        for sub_fn in (event_subscribers or ()):
+            rt_events.subscribe(sub_fn)
+        watchdog = ExecutionBudgetWatchdog(
+            max_cost_usd=max_cost_usd,
+            max_tokens=max_tokens,
+            max_consecutive_mistakes=max_consecutive_mistakes,
+        )
+        rt_events.emit("run-started", snapshot={"mission_id": mission_id, "role": role, "workflow": workflow}, objective=objective)
         complexity_res = ComplexityQueryAnalyzer.analyze(objective or "")
         stage_handbook = StageSkillHandbook()
         efficiency_tracker = EfficiencyTracker()
@@ -892,6 +907,7 @@ class AgentLoop:
 
         for turn in range(1, max_turns + 1):
             messages = self._safe_compact_messages(messages)
+            rt_events.emit("turn-started", snapshot=watchdog.snapshot(), iteration=turn)
             has_edits_so_far = any(
                 bool(e.get("ok")) and e.get("tool") in ("write_file", "replace_in_file") for e in tool_log
             )
@@ -961,18 +977,39 @@ class AgentLoop:
             if resp.provider not in providers_used:
                 providers_used.append(resp.provider)
             turn_lat_s = max(0.001, float(getattr(resp, "latency_ms", 1.0) or 1.0) / 1000.0)
+            p_turn_tok = int(getattr(resp, "prompt_tokens", 0) or 0)
+            c_turn_tok = int(getattr(resp, "completion_tokens", 0) or 0)
+            turn_cost_usd = float(getattr(resp, "cost_usd", 0.0) or 0.0)
             efficiency_tracker.record(
                 turn=turn,
                 provider=resp.provider,
                 model=resp.model,
                 stage=cur_stage,
-                prompt_tokens=int(getattr(resp, "prompt_tokens", 0) or 0),
-                completion_tokens=int(getattr(resp, "completion_tokens", 0) or 0),
+                prompt_tokens=p_turn_tok,
+                completion_tokens=c_turn_tok,
                 latency_s=turn_lat_s,
                 ttft_ms=float(getattr(resp, "ttft_ms", 0.0) or 0.0),
                 itl_ms=list(getattr(resp, "itl_ms", None) or []),
-                cost_usd=float(getattr(resp, "cost_usd", 0.0) or 0.0),
+                cost_usd=turn_cost_usd,
             )
+            rt_events.emit(
+                "usage-updated",
+                snapshot=watchdog.snapshot(),
+                usage={
+                    "input_tokens": p_turn_tok,
+                    "output_tokens": c_turn_tok,
+                    "total_cost": watchdog.total_cost_usd + turn_cost_usd,
+                },
+            )
+            budget_err = watchdog.record_usage(
+                prompt_tokens=p_turn_tok,
+                completion_tokens=c_turn_tok,
+                cost_usd=turn_cost_usd,
+            )
+            if budget_err is not None:
+                rt_events.emit("budget-abort", snapshot=watchdog.snapshot(), reason=budget_err)
+                stop_reason = f"budget_exceeded: {budget_err}"
+                break
             stage_handbook.record_outcome(
                 provider=resp.provider,
                 model=resp.model,
@@ -1538,6 +1575,13 @@ class AgentLoop:
 
                     ok, chunk = _finalize_tool_result(sub_idx, tool, args, tc_id, call_args, ok, obs, len(batch))
                     turn_tools_executed += 1
+                    rt_events.emit("tool-finished", snapshot=watchdog.snapshot(), tool_name=tool, ok=ok)
+                    mistake_err = watchdog.record_tool_outcome(ok=ok)
+                    if mistake_err is not None:
+                        rt_events.emit("mistake-limit-abort", snapshot=watchdog.snapshot(), reason=mistake_err)
+                        stop_reason = f"mistake_limit: {mistake_err}"
+                        should_break_loop = True
+                        break
                     if ok:
                         turn_progress = True
                     turn_obs_chunks.append(chunk)
@@ -1722,6 +1766,18 @@ class AgentLoop:
         receipt_body["digest_sha256"] = hashlib.sha256(
             json.dumps(receipt_body, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
+        if stop_reason.startswith("budget_exceeded") or stop_reason.startswith("budget"):
+            final_finish_reason = "budget_exceeded"
+        elif stop_reason.startswith("mistake_limit"):
+            final_finish_reason = "mistake_limit"
+        elif stop_reason == "max_turns":
+            final_finish_reason = "max_iterations"
+        elif stop_reason == "finish":
+            final_finish_reason = "completed"
+        else:
+            final_finish_reason = "aborted"
+        watchdog.finish_reason = final_finish_reason
+
         result = AgentRunResult(
             mission_id=mission_id, objective=objective, workspace=str(ws.ws), status=status, epistemic_tag=tag.value,
             final_summary=summary, actor_confidence=confidence, actor_providers=providers_used, turns=turn,
@@ -1737,7 +1793,10 @@ class AgentLoop:
             stage_routing_history=stage_routing_history,
             approval_cards=approval_cards_log or None,
             audit_receipt=receipt_body,
+            finish_reason=final_finish_reason,
+            budget_watchdog=watchdog.snapshot(),
         )
+        rt_events.emit("run-finished", snapshot=watchdog.snapshot(), status=status, finish_reason=final_finish_reason)
         if self.trace_dir is not None:
             self.trace_dir.mkdir(parents=True, exist_ok=True)
             tp = self.trace_dir / f"{mission_id}.json"

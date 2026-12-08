@@ -57,6 +57,11 @@ from .file_state_and_shadow import (
     FileStateLedger,
     ShadowGitCheckpointEngine,
 )
+from .agent_events import (
+    AgentRuntimeEventBus,
+    ExecutionBudgetWatchdog,
+    OTLPLiveExporter,
+)
 from .modality_router import (
     HybridModalityRouter,
     ModalityDecision,
@@ -115,6 +120,9 @@ __all__ = [
     "FileStamp",
     "FileStateLedger",
     "ShadowGitCheckpointEngine",
+    "AgentRuntimeEventBus",
+    "ExecutionBudgetWatchdog",
+    "OTLPLiveExporter",
     "HybridModalityRouter",
     "ModalityDecision",
     "ModalityType",

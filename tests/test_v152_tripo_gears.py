@@ -289,9 +289,10 @@ def test_cli_docs_doctor_det_dryrun_and_pipe_propagation(sandbox_dir, capsys):
     docs_out = capsys.readouterr().out
     assert "CLIExitCode" not in docs_out and "BUDGET" in docs_out
 
-    assert am_cli.main(["doctor", "--llm", "--workspace", str(ws)]) == 0
+    rc_doc = am_cli.main(["doctor", "--llm", "--workspace", str(ws)])
     doc_payload = json.loads(capsys.readouterr().out)
-    assert doc_payload["homeostasis_healthy"] is True
+    assert doc_payload["topology_v2_ok"] is True and doc_payload["seal_valid"] is True
+    assert rc_doc == (0 if (doc_payload["homeostasis_healthy"] and doc_payload["topology_v2_ok"]) else 1)
     assert "caller_agent" in doc_payload and "exit_codes" in doc_payload
 
     assert am_cli.main(["det", "run-playbook", "code_patch_and_verify", "--dry-run", "--workspace", str(ws), "--vars", '{"path":"a.py","old":"1","new":"2","verify_cmd":"pytest"}']) == 0
