@@ -136,7 +136,8 @@ def test_tui_live_diff_confirmation_and_question_handler(sandbox_dir):
 def test_swebench_failure_taxonomy_and_repo_root_hygiene(sandbox_dir):
     ws, _ = sandbox_dir
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"].startswith("15.")
+    ver_parts = tuple(int(x) for x in str(pyproject["project"]["version"]).split(".")[:2])
+    assert ver_parts >= (15, 0)
 
     # Passing ROOT directly as data_dir must still store runtime DBs under ROOT/data, not ROOT
     agent = AetherMindUniversalAgent(ROOT)

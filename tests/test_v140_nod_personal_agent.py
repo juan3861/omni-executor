@@ -271,7 +271,8 @@ def test_v140_proactive_workflows_mission_control_topology_and_cli(tmp_path: Pat
 
     # 3. Topology V2, Packaging 15.x zero-dep, Doctor v14+ flags & CLI smoke
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"].startswith(("14.", "15.")) and pyproject["project"]["dependencies"] == []
+    ver_parts = tuple(int(x) for x in str(pyproject["project"]["version"]).split(".")[:2])
+    assert ver_parts >= (14, 0) and pyproject["project"]["dependencies"] == []
     topo = InterRepoTopologyGate().audit_package_imports(ROOT / "src" / "am_ua")
     assert topo["ok"] is True, topo.get("violations")
 

@@ -170,12 +170,15 @@ def execute_nov26_v62(
 
         al_file = ws / "src" / "am_ua" / "execution" / "agent_loop.py"
         wt_file = ws / "src" / "am_ua" / "execution" / "workspace_tools.py"
+        ws_shell_file = ws / "src" / "am_ua" / "execution" / "workspace_shell.py"
+        lr_file = ws / "src" / "am_ua" / "execution" / "loop_recovery_and_bon.py"
         dm_file = ws / "src" / "am_ua" / "execution" / "deterministic_matrix_100.py"
         live_wired_symbols: Dict[str, bool] = {}
         if al_file.is_file():
             al_txt = al_file.read_text(encoding="utf-8", errors="replace")
-            if wt_file.is_file():
-                al_txt += "\n" + wt_file.read_text(encoding="utf-8", errors="replace")
+            for extra_f in (wt_file, ws_shell_file, lr_file):
+                if extra_f.is_file():
+                    al_txt += "\n" + extra_f.read_text(encoding="utf-8", errors="replace")
             for sym in (
                 "OpenHandsStuckDetector",
                 "AiderFuzzySearchReplaceEngine",
