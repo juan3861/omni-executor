@@ -244,7 +244,7 @@ def _stdin_has_ready_data(in_stream: IO[str]) -> bool:
     except Exception:
         return True
 
-    if os.name == "nt":
+    if sys.platform == "win32":
         try:
             import ctypes
             import msvcrt

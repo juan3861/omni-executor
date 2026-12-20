@@ -35,8 +35,7 @@ jobs:
       - name: Wheel packaging & PEP 561 py.typed smoke check
         run: |
           python -m build --wheel --outdir .ci_wheel_dist
-          python -c "import glob, zipfile; whls = glob.glob('.ci_wheel_dist/*.whl'); assert len(whls) == 1; names = zipfile.ZipFile(whls[0]).namelist(); assert 'am_ua/py.typed' in names, 'Missing py.typed in wheel'; print('Wheel OK:', whls[0], 'files:', len(names))"
-          rm -rf .ci_wheel_dist
+          python -c "import glob, shutil, zipfile; whls = glob.glob('.ci_wheel_dist/*.whl'); assert len(whls) == 1; names = zipfile.ZipFile(whls[0]).namelist(); assert 'am_ua/py.typed' in names, 'Missing py.typed in wheel'; print('Wheel OK:', whls[0], 'files:', len(names)); shutil.rmtree('.ci_wheel_dist', ignore_errors=True)"
 
       - name: Static security scan (AgentShield Grade A)
         run: |
@@ -206,8 +205,7 @@ jobs:
       - name: Wheel packaging & PEP 561 py.typed smoke check
         run: |
           python -m build --wheel --outdir .ci_wheel_dist
-          python -c "import glob, zipfile; whls = glob.glob('.ci_wheel_dist/*.whl'); assert len(whls) == 1; names = zipfile.ZipFile(whls[0]).namelist(); assert 'am_ua/py.typed' in names, 'Missing py.typed in wheel'; print('Wheel OK:', whls[0], 'files:', len(names))"
-          rm -rf .ci_wheel_dist
+          python -c "import glob, shutil, zipfile; whls = glob.glob('.ci_wheel_dist/*.whl'); assert len(whls) == 1; names = zipfile.ZipFile(whls[0]).namelist(); assert 'am_ua/py.typed' in names, 'Missing py.typed in wheel'; print('Wheel OK:', whls[0], 'files:', len(names)); shutil.rmtree('.ci_wheel_dist', ignore_errors=True)"
 
       - name: Static security scan (AgentShield Grade A) & CLI smoke
         run: |
