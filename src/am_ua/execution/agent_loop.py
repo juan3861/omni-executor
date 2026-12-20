@@ -13,16 +13,16 @@ Unites:
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-import difflib
 import hashlib
 import inspect
 import json
+import os
 import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from am_ua.cognition.agui_protocol import (
     AGUIEvent,
@@ -43,6 +43,7 @@ from am_ua.execution.hook_engine import DeterministicHookEngine, ToolGuardrailTr
 from am_ua.execution.human_wheel import HumanWheelGate, WheelOutcome
 from am_ua.execution.mcp_federation import MCPFederationHub
 from am_ua.execution.modality_router import HybridModalityRouter
+from am_ua.execution.otel_tracing import OmniTracer, StructuredJsonLogger
 from am_ua.execution.output_compressor import ToolOutputCompressor
 from am_ua.execution.pc_automation import PCAutomationEngine
 from am_ua.execution.subagent_bus import SubAgentSessionBus
@@ -68,6 +69,25 @@ from am_ua.execution.loop_prompts_and_scopes import (
 )
 
 
+from am_ua.execution.loop_recovery_and_bon import (
+    attach_visual_som_recovery as _lr_attach_visual_som_recovery,
+    build_anti_stagnation_edit_nudge as _lr_build_anti_stagnation_edit_nudge,
+    build_turn0_inventory as _lr_build_turn0_inventory,
+    build_turn0_skill_hints as _lr_build_turn0_skill_hints,
+    compose_system_prompt as _lr_compose_system_prompt,
+    compute_unified_diff as _lr_compute_unified_diff,
+    condense_messages as _lr_condense_messages,
+    extract_missing_symbol_guidance as _lr_extract_missing_symbol_guidance,
+    extract_post_edit_traceback_lock as _lr_extract_post_edit_traceback_lock,
+    microcompact_stale_reads as _lr_microcompact_stale_reads,
+    msg_char_len as _msg_char_len,
+    resolve_best_of_n_worktrees as _lr_resolve_best_of_n_worktrees,
+    run_independent_judge as _lr_run_independent_judge,
+    run_live_best_of_n_trajectories as _lr_run_live_best_of_n_trajectories,
+    safe_compact_messages as _lr_safe_compact_messages,
+)
+
+
 def _llm_supports_native_tools(llm: Any) -> bool:
     """Return True if `llm.chat` accepts a `tools` keyword argument (safe with mock FakeLLMs)."""
     chat_fn = getattr(llm, "chat", None)
@@ -78,14 +98,6 @@ def _llm_supports_native_tools(llm: Any) -> bool:
         return "tools" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
     except (TypeError, ValueError):
         return False
-
-
-def _msg_char_len(msg: Dict[str, Any]) -> int:
-    content = msg.get("content")
-    n = len(content) if isinstance(content, str) else len(json.dumps(content, default=str)) if content else 0
-    if msg.get("tool_calls"):
-        n += len(json.dumps(msg["tool_calls"], default=str))
-    return n
 
 
 @dataclass
@@ -121,6 +133,9 @@ class AgentRunResult:
     audit_receipt: Optional[Dict[str, Any]] = None
     finish_reason: str = "completed"
     budget_watchdog: Optional[Dict[str, Any]] = None
+    otel_trace_id: Optional[str] = None
+    otel_spans_count: int = 0
+    otel_summary: Optional[Dict[str, Any]] = None
 
 
 from am_ua.execution.loop_policies import (
@@ -327,131 +342,8 @@ class AgentLoop:
 
     rank_tools_for_objective = staticmethod(rank_tools_for_objective)
 
-    @staticmethod
-    def _compose_system_prompt(
-        base_prompt: str,
-        objective: str,
-        *,
-        role: str = "general_engineer",
-        native_tools: bool = False,
-    ) -> str:
-        """Progressive tool-surface pruning (`HostOnly` role scopes + family relevance) + surgical discipline."""
-        low = (objective or "").lower()
-        need_browser = any(k in low for k in ("browser", "http://", "https://", "file://", ".html", "cdp", "playwright", "click", "url", "dom", "webpage", "website", "site"))
-        need_desktop = any(k in low for k in ("desktop", "window", "gui", "screen", "ocr", "hotkey", "clipboard", "process", "port", "mouse", "dialog", "app"))
-        need_swarm_mcp = len(low) > 450 or any(k in low for k in ("mcp", "swarm", "subagent", "spawn", "skill", "cli", "parallel", "pipeline", "audit"))
-        role_scope = ROLE_TOOL_SCOPES.get((role or "general_engineer").strip().lower())
-
-        kept: List[str] = []
-        in_tools = False
-        for ln in base_prompt.splitlines():
-            if ln.strip() == "Tools:":
-                in_tools = True
-                if not native_tools:
-                    kept.append(ln)
-                continue
-            if ln.strip() == "Rules:":
-                in_tools = False
-                kept.append(ln)
-                continue
-            if native_tools:
-                if in_tools:
-                    continue
-                if ln.startswith('{"thought":') or "EXACTLY ONE JSON object" in ln:
-                    continue
-                kept.append(ln)
-                continue
-            if in_tools and ln.startswith("- "):
-                tname = ln[2:].split(" ", 1)[0].strip()
-                if role_scope is not None and tname not in role_scope:
-                    if not ((need_browser and tname.startswith("browser_")) or (need_desktop and tname.startswith("pc_"))):
-                        continue
-                if tname.startswith("browser_") or tname == "web_fetch":
-                    if not need_browser:
-                        continue
-                elif tname.startswith("pc_"):
-                    if not need_desktop:
-                        continue
-                elif tname in ("spawn_agent", "send_agent", "await_agents", "mcp_call", "skill_forge", "skill_run"):
-                    if not need_swarm_mcp:
-                        continue
-            kept.append(ln)
-
-        out = "\n".join(kept)
-        if native_tools:
-            out += (
-                "\n11. NATIVE PARALLEL TOOL CALLING: Invoke tools directly via native tool calls (emit multiple "
-                "parallel read_file/search/list_dir calls in one turn to inspect files concurrently). Prefer surgical "
-                "replace_in_file over write_file; never emit literal \\\\n instead of real newlines; run ad-hoc checks "
-                "via `python -c`; call `finish` only after verification passes."
-            )
-        else:
-            out += (
-                "\n10. SPEED & BATCHING: You may execute up to 6 independent tool calls in ONE turn via "
-                '{"thought": "...", "actions": [{"tool": "...", "args": {...}}, ...]} (e.g. multiple read_file, '
-                "replace_in_file, or browser_act steps). Always prefer surgical replace_in_file over full write_file; "
-                "for multi-file symbol renames across Python files, prefer deterministic_exec "
-                '{"action": "libcst_safe_codemod", "params": {"file_path": ..., "symbol_old": ..., "symbol_new": ...}} '
-                'or {"action": "structural_search_replace", ...}; never emit literal \\\\n instead of real newlines in Python edits; '
-                "run ad-hoc checks via `python -c` instead of creating scratch files in workspace; on command failure, "
-                "diagnose root cause before editing again."
-            )
-        return out
-
-    @staticmethod
-    def _build_turn0_inventory(ws: WorkspaceTools, before: Dict[str, Tuple[str, Optional[str]]]) -> str:
-        """Pre-seed workspace file tree (+ RepoMap on small repos) so Turn 1 skips blind list_dir."""
-        rels = sorted(
-            r for r in before
-            if not r.startswith(("tests_hidden/", ".am_"))
-            and "__pycache__" not in r
-            and not r.endswith(("durable.db", "durable.db-shm", "durable.db-wal"))
-        )
-        if not rels:
-            return ""
-        items = []
-        for r in rels[:35]:
-            txt = (before.get(r) or ("", None))[1]
-            sz = f"{len(txt)}ch" if txt is not None else "bin"
-            items.append(f"{r} ({sz})")
-        block = f"WORKSPACE FILES ({len(rels)}): " + ", ".join(items)
-        if len(rels) > 35:
-            block += f", ... (+{len(rels) - 35} more)"
-
-        names = {Path(r).name.lower(): r for r in rels}
-        hints: List[str] = []
-        if "uv.lock" in names:
-            hints.append("uv.lock detected -> prefer 'uv run' / 'uv pip'")
-        elif "poetry.lock" in names:
-            hints.append("poetry.lock detected -> prefer 'poetry run'")
-        elif "pipfile" in names:
-            hints.append("Pipfile detected -> prefer 'pipenv run'")
-        elif "pyproject.toml" in names:
-            hints.append("pyproject.toml detected -> prefer 'python -m pytest'")
-        if "pnpm-lock.yaml" in names:
-            hints.append("pnpm-lock.yaml detected -> prefer 'pnpm'")
-        elif "yarn.lock" in names:
-            hints.append("yarn.lock detected -> prefer 'yarn'")
-        elif "package-lock.json" in names:
-            hints.append("package-lock.json detected -> prefer 'npm'")
-        if any(k in names for k in ("deno.json", "deno.jsonc", "deno.lock")):
-            hints.append("Deno markers detected -> prefer 'deno'")
-        if "cargo.toml" in names:
-            hints.append("Cargo.toml detected -> prefer 'cargo test' / 'cargo check'")
-        if "go.mod" in names:
-            hints.append("go.mod detected -> prefer 'go test ./...'")
-        if hints:
-            block += "\nTOOLCHAIN HINTS: " + "; ".join(hints)
-
-        if len(rels) <= 15 and ws._repo_mapper_factory is not None:
-            try:
-                rm_res = ws.repo_map({"max_chars": 1000})
-                rm_txt = str(rm_res.get("map") or "").strip()
-                if rm_txt:
-                    block += f"\nREPOMAP:\n{rm_txt[:1000]}"
-            except Exception:
-                pass
-        return block + "\n\n"
+    _compose_system_prompt = staticmethod(_lr_compose_system_prompt)
+    _build_turn0_inventory = staticmethod(_lr_build_turn0_inventory)
 
     # Tools are registered once on the single state owner; they dispatch to the active workspace.
     def _register_tools(self) -> None:
@@ -615,6 +507,12 @@ class AgentLoop:
         before = ws.snapshot()
         t_start = time.perf_counter()
         calls0, pt0, ct0 = self.llm.calls, self.llm.total_prompt_tokens, self.llm.total_completion_tokens
+        otel_tracer = OmniTracer(service_name="omni-executor", service_version="16.0.0")
+        struct_logger = StructuredJsonLogger(
+            path=(self.trace_dir / f"{mission_id}_structured.jsonl") if self.trace_dir is not None else None,
+            tracer=otel_tracer,
+        )
+        struct_logger.log("INFO", "mission.start", mission_id=mission_id, role=role, workflow=workflow, workspace=str(ws.ws))
 
         if enable_zero_token_offload:
             from am_ua.execution.playbook_compiler import TraceToPlaybookCompiler, TurnZeroPlaybookRouter
@@ -625,18 +523,24 @@ class AgentLoop:
                 compiler=TraceToPlaybookCompiler(),
             )
             if pb_match is not None:
-                pb_res = ws.run_playbook({"playbook": pb_match["playbook"], "variables": pb_match["variables"]})
+                with otel_tracer.start_span("agent.turn0_playbook", {"playbook": pb_match["playbook"]}) as _pb_span:
+                    pb_res = ws.run_playbook({"playbook": pb_match["playbook"], "variables": pb_match["variables"]})
+                    _pb_span.set_attribute("ok", bool(pb_res.get("ok")))
                 if pb_res.get("ok"):
                     ver_ok = True
                     v_check: Optional[Dict[str, Any]] = None
                     if verify_cmd:
-                        v_out = ws.run({"command": verify_cmd, "timeout_s": 600})
-                        ver_ok = v_out.get("exit_code") == 0
+                        with otel_tracer.start_span("agent.verify", {"command": verify_cmd[:120]}) as _ver_span:
+                            v_out = ws.run({"command": verify_cmd, "timeout_s": 600})
+                            ver_ok = v_out.get("exit_code") == 0
+                            _ver_span.set_attribute("passed", ver_ok)
                         v_check = {"command": verify_cmd, "exit_code": v_out.get("exit_code"), "passed": ver_ok, "output_tail": str(v_out.get("output", ""))[-2000:]}
                     if ver_ok:
                         after_pb = ws.snapshot()
                         changed_pb = sorted(k for k in set(before) | set(after_pb) if before.get(k, ("", None))[0] != after_pb.get(k, ("", None))[0])
                         diff_pb = self._diff(before, after_pb, changed_pb)
+                        otel_sum_pb = otel_tracer.summary()
+                        struct_logger.log("INFO", "mission.finished", mission_id=mission_id, status="VERIFIED", mode="turn0_playbook")
                         ws.close()
                         self._active = None
                         return AgentRunResult(
@@ -661,15 +565,22 @@ class AgentLoop:
                             role=role,
                             workflow=workflow,
                             structured_output=pb_res,
+                            otel_trace_id=otel_tracer.trace_id,
+                            otel_spans_count=int(otel_sum_pb["span_count"]),
+                            otel_summary=otel_sum_pb,
                         )
 
             from am_ua.execution.deterministic_offloader import DeterministicTaskOffloader
 
             rail = DeterministicTaskOffloader.match_zero_token_rail(objective, verify_cmd=verify_cmd)
             if rail is not None:
-                rail_res = DeterministicTaskOffloader.execute_rail(
-                    rail, ws.ws, verify_cmd=verify_cmd, run_fn=ws.run
-                )
+                with otel_tracer.start_span("agent.turn0_rail", {"rail": rail}) as _rail_span:
+                    rail_res = DeterministicTaskOffloader.execute_rail(
+                        rail, ws.ws, verify_cmd=verify_cmd, run_fn=ws.run
+                    )
+                    _rail_span.set_attribute("ok", bool(rail_res.get("ok")))
+                otel_sum_rail = otel_tracer.summary()
+                struct_logger.log("INFO", "mission.finished", mission_id=mission_id, status="VERIFIED" if rail_res.get("ok") else "FAILED", mode="turn0_rail")
                 ws.close()
                 self._active = None
                 return AgentRunResult(
@@ -694,6 +605,9 @@ class AgentLoop:
                     role=role,
                     workflow=workflow,
                     structured_output=rail_res,
+                    otel_trace_id=otel_tracer.trace_id,
+                    otel_spans_count=int(otel_sum_rail["span_count"]),
+                    otel_summary=otel_sum_rail,
                 )
 
         # AG-UI EventBus setup
@@ -925,53 +839,62 @@ class AgentLoop:
                 complexity_score=cog_score,
             )
             try:
-                if event_bus is not None and hasattr(self.llm, "chat_stream"):
-                    if native_tools_active and native_tools:
-                        resp = self.llm.chat_stream(
-                            messages,
-                            max_tokens=4096,
-                            temperature=0.2,
-                            json_mode=False,
-                            prefer=turn_provider,
-                            tools=native_tools,
-                            tool_choice="auto",
-                            enable_prompt_cache=True,
-                            reasoning_effort=effective_reasoning,
-                            on_delta=lambda d: bus.emit(
-                                AGUIEventType.TEXT_MESSAGE_CONTENT,
-                                messageId=f"msg-{turn}",
-                                delta=d,
-                            ),
-                        )
+                with otel_tracer.start_span(
+                    "agent.llm.chat",
+                    {"turn": turn, "stage": cur_stage, "requested_provider": turn_provider or "auto"},
+                ) as _llm_span:
+                    if event_bus is not None and hasattr(self.llm, "chat_stream"):
+                        if native_tools_active and native_tools:
+                            resp = self.llm.chat_stream(
+                                messages,
+                                max_tokens=4096,
+                                temperature=0.2,
+                                json_mode=False,
+                                prefer=turn_provider,
+                                tools=native_tools,
+                                tool_choice="auto",
+                                enable_prompt_cache=True,
+                                reasoning_effort=effective_reasoning,
+                                on_delta=lambda d, _t=turn: bus.emit(
+                                    AGUIEventType.TEXT_MESSAGE_CONTENT,
+                                    messageId=f"msg-{_t}",
+                                    delta=d,
+                                ),
+                            )
+                        else:
+                            resp = self.llm.chat_stream(
+                                messages,
+                                max_tokens=4096,
+                                temperature=0.2,
+                                json_mode=True,
+                                prefer=turn_provider,
+                                on_delta=lambda d, _t=turn: bus.emit(
+                                    AGUIEventType.TEXT_MESSAGE_CONTENT,
+                                    messageId=f"msg-{_t}",
+                                    delta=d,
+                                ),
+                            )
                     else:
-                        resp = self.llm.chat_stream(
-                            messages,
-                            max_tokens=4096,
-                            temperature=0.2,
-                            json_mode=True,
-                            prefer=turn_provider,
-                            on_delta=lambda d: bus.emit(
-                                AGUIEventType.TEXT_MESSAGE_CONTENT,
-                                messageId=f"msg-{turn}",
-                                delta=d,
-                            ),
-                        )
-                else:
-                    if native_tools_active and native_tools:
-                        resp = self.llm.chat(
-                            messages,
-                            max_tokens=4096,
-                            temperature=0.2,
-                            json_mode=False,
-                            prefer=turn_provider,
-                            tools=native_tools,
-                            tool_choice="auto",
-                            enable_prompt_cache=True,
-                            reasoning_effort=effective_reasoning,
-                        )
-                    else:
-                        resp = self.llm.chat(messages, max_tokens=4096, temperature=0.2, json_mode=True, prefer=turn_provider)
+                        if native_tools_active and native_tools:
+                            resp = self.llm.chat(
+                                messages,
+                                max_tokens=4096,
+                                temperature=0.2,
+                                json_mode=False,
+                                prefer=turn_provider,
+                                tools=native_tools,
+                                tool_choice="auto",
+                                enable_prompt_cache=True,
+                                reasoning_effort=effective_reasoning,
+                            )
+                        else:
+                            resp = self.llm.chat(messages, max_tokens=4096, temperature=0.2, json_mode=True, prefer=turn_provider)
+                    _llm_span.set_attribute("provider", str(getattr(resp, "provider", "")))
+                    _llm_span.set_attribute("model", str(getattr(resp, "model", "")))
+                    _llm_span.set_attribute("prompt_tokens", int(getattr(resp, "prompt_tokens", 0) or 0))
+                    _llm_span.set_attribute("completion_tokens", int(getattr(resp, "completion_tokens", 0) or 0))
             except LLMUnavailableError as exc:
+                struct_logger.log("ERROR", "llm.unavailable", turn=turn, error=str(exc)[:300])
                 stop_reason = f"llm_unavailable: {str(exc)[:300]}"
                 break
             if resp.provider not in providers_used:
@@ -1167,12 +1090,12 @@ class AgentLoop:
 
                     runnable = [j for j in prepared_jobs if j["obs"] is None and j["step_id"] is not None]
                     if runnable:
-                        def _exec_read_job(j: Dict[str, Any]) -> Tuple[bool, Any]:
+                        def _exec_read_job(j: Dict[str, Any], _turn: int = turn) -> Tuple[bool, Any]:
                             try:
                                 cp = self.engine.execute_step(
                                     run_id=mission_id,
                                     step_id=j["step_id"],
-                                    step_index=turn * 10 + j["sub_idx"],
+                                    step_index=_turn * 10 + j["sub_idx"],
                                     tool_name=f"ws.{j['tool']}",
                                     args=j["call_args"],
                                     state={"mission_id": mission_id},
@@ -1224,7 +1147,10 @@ class AgentLoop:
                 for sub_idx, tool, args, native_cid in seg_items:
                     if tool == "finish":
                         if verify_cmd and turn < max_turns:
-                            v_pre = ws.run({"command": verify_cmd, "timeout_s": 600})
+                            with otel_tracer.start_span("agent.verify", {"command": verify_cmd[:120], "phase": "pre_finish"}) as _ver_span:
+                                v_pre = ws.run({"command": verify_cmd, "timeout_s": 600})
+                                _ver_span.set_attribute("passed", v_pre["exit_code"] == 0)
+                                _ver_span.set_attribute("exit_code", v_pre["exit_code"])
                             if v_pre["exit_code"] != 0:
                                 from am_ua.execution.deterministic_offloader import DeterministicTaskOffloader
 
@@ -1511,9 +1437,11 @@ class AgentLoop:
                                         obs["simhash_cache_hit"] = True
                                 if obs is None:
                                     step_id = f"t{turn}-{sub_idx}-{hashlib.sha256(json.dumps([tool, call_args], sort_keys=True, default=str).encode()).hexdigest()[:10]}"
-                                    cp = self.engine.execute_step(run_id=mission_id, step_id=step_id, step_index=turn * 10 + sub_idx, tool_name=f"ws.{tool}",
-                                                                  args=call_args, state={"mission_id": mission_id}, lease_epoch=epoch, envelope=envelope)
-                                    obs = cp["output"]
+                                    with otel_tracer.start_span(f"agent.tool.{tool}", {"turn": turn, "tool": tool, "step_id": step_id}) as _tool_span:
+                                        cp = self.engine.execute_step(run_id=mission_id, step_id=step_id, step_index=turn * 10 + sub_idx, tool_name=f"ws.{tool}",
+                                                                      args=call_args, state={"mission_id": mission_id}, lease_epoch=epoch, envelope=envelope)
+                                        obs = cp["output"]
+                                        _tool_span.set_attribute("ok", not (isinstance(obs, dict) and obs.get("ok") is False))
                                     if cache_key is not None and isinstance(obs, dict) and not obs.get("error"):
                                         read_cache.put(cache_key, dict(obs))
                                     elif self.TOOL_EFFECTS.get(tool) != EffectClass.PURE_READ:
@@ -1649,8 +1577,11 @@ class AgentLoop:
         verification = pre_verification
         if verify_cmd:
             if verification is None:
-                v = ws.run({"command": verify_cmd, "timeout_s": 600})
-                verification = {"command": verify_cmd, "exit_code": v["exit_code"], "passed": v["exit_code"] == 0, "output_tail": v["output"][-2500:]}
+                with otel_tracer.start_span("agent.verify", {"command": verify_cmd[:120]}) as _ver_span:
+                    v = ws.run({"command": verify_cmd, "timeout_s": 600})
+                    verification = {"command": verify_cmd, "exit_code": v["exit_code"], "passed": v["exit_code"] == 0, "output_tail": v["output"][-2500:]}
+                    _ver_span.set_attribute("passed", verification["passed"])
+                    _ver_span.set_attribute("exit_code", verification["exit_code"])
             bus.emit(
                 AGUIEventType.CUSTOM,
                 name="VERIFICATION",
@@ -1777,6 +1708,26 @@ class AgentLoop:
         else:
             final_finish_reason = "aborted"
         watchdog.finish_reason = final_finish_reason
+        otel_sum = otel_tracer.summary()
+        struct_logger.log(
+            "INFO",
+            "mission.finished",
+            mission_id=mission_id,
+            status=status,
+            finish_reason=final_finish_reason,
+            turns=turn,
+            otel_spans=otel_sum["span_count"],
+        )
+        if self.trace_dir is not None:
+            try:
+                otel_tracer.persist_jsonl(self.trace_dir / f"{mission_id}_otel_spans.jsonl")
+            except Exception:
+                pass
+        if str(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")).strip():
+            try:
+                otel_tracer.flush_otlp()
+            except Exception:
+                pass
 
         result = AgentRunResult(
             mission_id=mission_id, objective=objective, workspace=str(ws.ws), status=status, epistemic_tag=tag.value,
@@ -1795,6 +1746,9 @@ class AgentLoop:
             audit_receipt=receipt_body,
             finish_reason=final_finish_reason,
             budget_watchdog=watchdog.snapshot(),
+            otel_trace_id=otel_tracer.trace_id,
+            otel_spans_count=int(otel_sum["span_count"]),
+            otel_summary=otel_sum,
         )
         rt_events.emit("run-finished", snapshot=watchdog.snapshot(), status=status, finish_reason=final_finish_reason)
         if self.trace_dir is not None:
@@ -1820,119 +1774,13 @@ class AgentLoop:
     # ------------------------------------------------------------------ helpers
     _validate_output_schema = staticmethod(_lp_validate_output_schema)
     evaluate_pre_critic = staticmethod(_lp_evaluate_pre_critic)
-
-    @staticmethod
-    def _attach_visual_som_recovery(llm: Any, tool: str, args: Dict[str, Any], obs: Dict[str, Any]) -> None:
-        if tool not in ("browser_act", "pc_act"):
-            return
-        rec = obs.get("receipt") if isinstance(obs.get("receipt"), dict) else {}
-        unchanged = (rec.get("visual_state_changed") is False) or (obs.get("ok") is False)
-        img_p = (
-            rec.get("visual_screenshot_path")
-            or obs.get("som_screenshot_path")
-            or rec.get("annotated_screenshot_path")
-        )
-        if unchanged and img_p and hasattr(llm, "chat_multimodal") and Path(str(img_p)).is_file():
-            try:
-                vlm_resp = llm.chat_multimodal(
-                    f"UI action '{tool}' ({args}) did not verify a visual state change. Inspect this Set-of-Mark screenshot and suggest next locator/idx or diagnosis.",
-                    str(img_p),
-                    max_tokens=300,
-                    json_mode=False,
-                )
-                obs["vlm_som_recovery_hint"] = str(getattr(vlm_resp, "text", ""))[:500]
-            except Exception:
-                pass
-
-    @staticmethod
-    def _extract_post_edit_traceback_lock(output_text: str, edited_files: Sequence[str]) -> str:
-        """Lock post-edit refinement onto the exact failing assertion/exception instead of drifting back to blind search."""
-        txt = str(output_text or "")
-        if not txt:
-            return ""
-        err_lines: List[str] = []
-        for ln in txt.splitlines():
-            s = ln.strip()
-            if re.search(r"^(?:E\s+|FAILED\s+|AssertionError|AttributeError|TypeError|ImportError|NameError|ValueError)", s):
-                err_lines.append(s[:180])
-        if not err_lines:
-            return ""
-        uniq_files = list(dict.fromkeys(Path(f).name for f in edited_files if f))[:4]
-        focus = " | ".join(err_lines[:4])
-        return (
-            f"[POST_EDIT_TRACEBACK_LOCK: Edited file(s) {uniq_files} still fail with: {focus}. "
-            "Stay locked on this exact failure contract — inspect diagnostics (`lsp_query`) or the failing test assertions, "
-            "refine the edited implementation with replace_in_file, and re-run verification instead of broad search loops.]"
-        )
-
-    @staticmethod
-    def _extract_missing_symbol_guidance(output_text: str, workspace: Optional[Path] = None) -> str:
-        """Detect ImportError/AttributeError missing symbols and direct synthesis toward target source & test contracts."""
-        txt = str(output_text or "")
-        if not txt:
-            return ""
-        findings: List[str] = []
-        for m in re.finditer(r"cannot import name ['\"]([A-Za-z_][A-Za-z0-9_]*)['\"] from ['\"]([A-Za-z0-9_.]+)['\"]", txt):
-            sym, mod = m.group(1), m.group(2)
-            rel_mod = mod.replace(".", "/") + ".py"
-            pkg_dir = mod.rsplit(".", 1)[0].replace(".", "/") if "." in mod else ""
-            if workspace is not None and not (workspace / rel_mod).is_file():
-                init_mod = mod.replace(".", "/") + "/__init__.py"
-                if (workspace / init_mod).is_file():
-                    rel_mod = init_mod
-            findings.append(f"symbol '{sym}' missing in '{rel_mod}' (package '{pkg_dir or rel_mod}')")
-        for m in re.finditer(r"module ['\"]([A-Za-z0-9_.]+)['\"] has no attribute ['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]", txt):
-            mod, sym = m.group(1), m.group(2)
-            rel_mod = mod.replace(".", "/") + ".py"
-            findings.append(f"attribute '{sym}' missing on '{rel_mod}'")
-        if not findings:
-            return ""
-        uniq = list(dict.fromkeys(findings))[:4]
-        return (
-            "[MISSING_SYMBOL_SYNTHESIS_DIRECTIVE: " + "; ".join(uniq) + ". "
-            "Do NOT waste turns grepping for symbols that have not been implemented yet. "
-            "Read the failing test file to inspect exact expected signatures/return types and downstream package callers, "
-            "implement the missing symbol(s) cleanly in the target module via replace_in_file, and re-run verification.]"
-        )
-
-    @staticmethod
-    def _build_turn0_skill_hints(
-        skill_catalog_store: Any,
-        objective: str,
-        *,
-        max_chars: int = 1500,
-    ) -> Tuple[str, List[str]]:
-        """Auto-inject top 1-2 SHA-256-verified TIER_1_OFFICIAL skill excerpts at Turn 0 without slow scans."""
-        if skill_catalog_store is None or not (objective or "").strip():
-            return "", []
-        try:
-            if hasattr(skill_catalog_store, "counts_fast"):
-                cnts = skill_catalog_store.counts_fast()
-                if (cnts.get("skills", 0) + cnts.get("commands", 0)) == 0:
-                    return "", []
-            hits = skill_catalog_store.search(objective, kind="skill", tier="TIER_1_OFFICIAL", limit=2)
-            if not hits:
-                return "", []
-            parts: List[str] = ["[AUTO-SKILL HINTS (TIER_1_OFFICIAL, SHA-256 VERIFIED)]"]
-            used_slugs: List[str] = []
-            budget = max(400, int(max_chars))
-            for hit in hits[:2]:
-                loaded = skill_catalog_store.load_item(hit["slug"], kind="skill", max_chars=900)
-                if not loaded.get("ok") or not loaded.get("sha256_verified"):
-                    continue
-                excerpt = str(loaded.get("instructions") or "").strip()[:650]
-                if not excerpt:
-                    continue
-                entry = f"--- {loaded['slug']} ({loaded['source']}) ---\n{excerpt}"
-                if sum(len(x) for x in parts) + len(entry) > budget:
-                    break
-                parts.append(entry)
-                used_slugs.append(str(loaded["slug"]))
-            if not used_slugs:
-                return "", []
-            return "\n".join(parts) + "\n", used_slugs
-        except Exception:
-            return "", []
+    _attach_visual_som_recovery = staticmethod(_lr_attach_visual_som_recovery)
+    _extract_post_edit_traceback_lock = staticmethod(_lr_extract_post_edit_traceback_lock)
+    _extract_missing_symbol_guidance = staticmethod(_lr_extract_missing_symbol_guidance)
+    _build_turn0_skill_hints = staticmethod(_lr_build_turn0_skill_hints)
+    _microcompact_stale_reads = staticmethod(_lr_microcompact_stale_reads)
+    _condense = staticmethod(_lr_condense_messages)
+    _diff = staticmethod(_lr_compute_unified_diff)
 
     @classmethod
     def _build_anti_stagnation_edit_nudge(
@@ -1947,67 +1795,15 @@ class AgentLoop:
         workspace: Optional[Path] = None,
     ) -> str:
         """Emit a mid-budget edit nudge (enriched with missing-symbol diagnosis) if no edit has succeeded."""
-        if not verify_cmd or execution_mode.strip().lower() == "plan" or max_turns < 8:
-            return ""
-        half = max(6, max_turns // 2)
-        checkpoints = (half, max(half + 1, max_turns - 3))
-        if turn not in checkpoints:
-            return ""
-        if any(bool(e.get("ok")) and e.get("tool") in ("replace_in_file", "write_file", "apply_patch") for e in tool_log):
-            return ""
-        miss_hint = ""
-        if recent_observations:
-            miss_hint = cls._extract_missing_symbol_guidance("\n".join(recent_observations), workspace)
-        base_msg = (
-            f"[ANTI_STAGNATION_EDIT_NUDGE: Turn {turn}/{max_turns} reached with 0 source edits via "
-            f"replace_in_file/apply_patch. Stop read-only exploration/scratch scripts now: locate files fast with "
-            f"glob_files, apply the minimal targeted multi-file fix via apply_patch or replace_in_file, and run verify_cmd.]"
+        return _lr_build_anti_stagnation_edit_nudge(
+            turn=turn,
+            max_turns=max_turns,
+            tool_log=tool_log,
+            verify_cmd=verify_cmd,
+            execution_mode=execution_mode,
+            recent_observations=recent_observations,
+            workspace=workspace,
         )
-        return f"{base_msg}\n{miss_hint}" if miss_hint else base_msg
-
-    @staticmethod
-    def _microcompact_stale_reads(messages: List[Dict[str, Any]], *, min_chars: int = 800) -> List[Dict[str, Any]]:
-        """Supersede older redundant read_file tool outputs when the same file is re-read or mutated later.
-
-        Reduces context rot while preserving assistant/tool_calls IDs cleanly and keeping cache prefix stability.
-        """
-        last_seen_idx: Dict[str, int] = {}
-        file_events: List[Tuple[int, str, bool]] = []  # (idx, path, is_mutation)
-
-        for idx, m in enumerate(messages):
-            if m.get("role") != "tool":
-                continue
-            raw = str(m.get("content") or "")
-            if len(raw) < min_chars and '"written":' not in raw and '"replaced_in":' not in raw:
-                continue
-            try:
-                parsed = json.loads(raw) if raw.lstrip().startswith("{") else None
-            except Exception:
-                parsed = None
-            if isinstance(parsed, dict):
-                if "file" in parsed and "content" in parsed:
-                    fp = str(parsed["file"])
-                    last_seen_idx[fp] = idx
-                    file_events.append((idx, fp, False))
-                elif "written" in parsed or "replaced_in" in parsed:
-                    fp = str(parsed.get("written") or parsed.get("replaced_in"))
-                    last_seen_idx[fp] = idx
-                    file_events.append((idx, fp, True))
-
-        if not file_events:
-            return messages
-        out = [dict(m) for m in messages]
-        for idx, fp, is_mut in file_events:
-            if is_mut:
-                continue
-            if idx < last_seen_idx.get(fp, idx):
-                orig = str(out[idx].get("content") or "")
-                if len(orig) >= min_chars and not orig.startswith("[SUPERSEDED_READ"):
-                    out[idx]["content"] = json.dumps(
-                        {"file": fp, "superseded": True, "chars_saved": len(orig), "note": "SUPERSEDED_BY_NEWER_READ_OR_EDIT"},
-                        separators=(",", ":"),
-                    )
-        return out
 
     @classmethod
     def _safe_compact_messages(
@@ -2018,109 +1814,16 @@ class AgentLoop:
         breaker_state: Optional[Dict[str, int]] = None,
     ) -> List[Dict[str, Any]]:
         """Circuit-breaker-wrapped two-stage compaction: microcompact stale reads -> tombstone condense."""
-        try:
-            micro = cls._microcompact_stale_reads(messages)
-            return cls._condense(micro, max_chars=max_chars)
-        except Exception:
-            if breaker_state is not None:
-                breaker_state["tripped"] = breaker_state.get("tripped", 0) + 1
-            # Deterministic circuit-breaker fallback: keep system/user head + recent tail cleanly
-            if len(messages) <= 8:
-                return messages
-            tail_idx = max(2, len(messages) - 6)
-            while tail_idx > 2 and messages[tail_idx].get("role") == "tool":
-                tail_idx -= 1
-            return list(messages[:2]) + list(messages[tail_idx:])
-
-    @staticmethod
-    def _condense(messages: List[Dict[str, Any]], max_chars: int = 45_000) -> List[Dict[str, Any]]:
-        """Cache-friendly half-window tombstone condensation preserving atomic assistant/tool_calls groups."""
-        total = sum(_msg_char_len(m) for m in messages)
-        if total <= max_chars or len(messages) <= 8:
-            return messages
-
-        head = list(messages[:2])
-        tail_start = max(2, len(messages) - 6)
-        # Never slice tail starting inside a role='tool' response group (breaks OpenAI/Anthropic API contracts)
-        while tail_start > 2 and messages[tail_start].get("role") == "tool":
-            tail_start -= 1
-        tail = list(messages[tail_start:])
-        middle = list(messages[2:tail_start])
-
-        while middle and (sum(_msg_char_len(m) for m in head + middle + tail) > max_chars):
-            c0 = str(middle[0].get("content") or "")
-            if len(middle) == 1 and c0.startswith("[CONDENSATION_TOMBSTONE"):
-                break
-            starts_with_tombstone = c0.startswith("[CONDENSATION_TOMBSTONE")
-            min_evict = 2 if (starts_with_tombstone and len(middle) >= 2) else 1
-            half = max(min_evict, len(middle) // 2)
-            # Keep assistant+tool_calls pairs atomic when evicting from middle
-            while half < len(middle) and middle[half].get("role") == "tool":
-                half += 1
-            evicted = middle[:half]
-            middle = middle[half:]
-            markers: List[str] = []
-            compacted_chars = 0
-            covered = 0
-            for m in evicted:
-                c = str(m.get("content") or "")
-                compacted_chars += _msg_char_len(m)
-                m_prev = re.match(r"\[CONDENSATION_TOMBSTONE covered_messages=(\d+)", c)
-                covered += int(m_prev.group(1)) if m_prev else 1
-                for ln in c.splitlines():
-                    if ln.startswith("[PINNED STATE:"):
-                        inner = ln[len("[PINNED STATE:"):].rstrip("]").strip()
-                        if inner and inner not in markers:
-                            markers.append(inner[:140])
-                    elif any(k in ln for k in ('"written":', '"replaced_in":', '"replaced":', '"exit_code":', '"checkpoint":', '"error":')):
-                        s_ln = ln.strip()[:140]
-                        if s_ln not in markers:
-                            markers.append(s_ln)
-            pin_note = f"[PINNED STATE: {' | '.join(markers[:5])}]" if markers else "[PINNED STATE: none]"
-            tombstone = {
-                "role": "user",
-                "content": f"[CONDENSATION_TOMBSTONE covered_messages={covered} chars_compacted={compacted_chars}]\n{pin_note}",
-            }
-            middle = [tombstone] + middle
-            if len(middle) == 1:
-                break
-
-        return head + middle + tail
-
-    @staticmethod
-    def _diff(before: Dict[str, Tuple[str, Optional[str]]], after: Dict[str, Tuple[str, Optional[str]]], changed: List[str]) -> str:
-        chunks: List[str] = []
-        for rel in changed[:40]:
-            a = (before.get(rel) or ("", ""))[1]
-            b = (after.get(rel) or ("", ""))[1]
-            if a is None or b is None:
-                chunks.append(f"--- {rel} (binary changed)")
-                continue
-            chunks.extend(difflib.unified_diff(a.splitlines(), b.splitlines(), f"a/{rel}", f"b/{rel}", lineterm="", n=2))
-        return "\n".join(chunks)
+        return _lr_safe_compact_messages(
+            messages,
+            max_chars=max_chars,
+            breaker_state=breaker_state,
+            microcompact_fn=cls._microcompact_stale_reads,
+            condense_fn=cls._condense,
+        )
 
     def _judge(self, objective: str, summary: str, diff: str, verification: Optional[Dict[str, Any]], *, exclude: List[str]) -> Dict[str, Any]:
-        content = (f"OBJECTIVE:\n{objective}\n\nAGENT SUMMARY (untrusted claim):\n{summary}\n\nDIFF:\n{clip(diff, 14000) or '(no file changes)'}\n\n"
-                   f"ACCEPTANCE CHECK: {json.dumps(verification) if verification else 'none provided'}")
-        msgs = [{"role": "system", "content": JUDGE_PROMPT}, {"role": "user", "content": content}]
-        independent = any(p not in exclude for p in self.llm.available())
-        try:
-            r = self.llm.chat(msgs, max_tokens=1500, temperature=0.0, json_mode=True, exclude=exclude if independent else None)
-            obj = extract_json_object(r.text)
-            verdict = str(obj.get("verdict", "UNSURE")).upper()
-            return {"provider": r.provider, "model": r.model, "independent_provider": r.provider not in exclude,
-                    "verdict": verdict if verdict in ("PASS", "FAIL", "UNSURE") else "UNSURE",
-                    "confidence": obj.get("confidence"), "reasons": obj.get("reasons", [])[:6]}
-        except Exception:
-            try:
-                r = self.llm.chat(msgs, max_tokens=1500, temperature=0.0, json_mode=True, exclude=None)
-                obj = extract_json_object(r.text)
-                verdict = str(obj.get("verdict", "UNSURE")).upper()
-                return {"provider": r.provider, "model": r.model, "independent_provider": False,
-                        "verdict": verdict if verdict in ("PASS", "FAIL", "UNSURE") else "UNSURE",
-                        "confidence": obj.get("confidence"), "reasons": obj.get("reasons", [])[:6]}
-            except Exception as exc:
-                return {"verdict": "UNAVAILABLE", "error": f"{type(exc).__name__}: {str(exc)[:200]}", "independent_provider": False}
+        return _lr_run_independent_judge(self.llm, objective, summary, diff, verification, exclude=exclude)
 
     def resolve_via_best_of_n_worktrees(
         self,
@@ -2132,43 +1835,14 @@ class AgentLoop:
         apply_winner: bool = True,
     ) -> Dict[str, Any]:
         """Execute multi-hypothesis candidate mutations in isolated worktrees via BehaviorBestOfNEngine."""
-        from am_ua.execution.best_of_n import BehaviorBestOfNEngine
-
-        cand_list = list(candidates)
-        if not cand_list:
-            return {"ok": False, "error": "candidates must be non-empty"}
-
-        def _runner(cand_ws: Path, idx: int) -> Dict[str, Any]:
-            spec = cand_list[max(0, min(len(cand_list) - 1, idx - 1))]
-            changed: List[str] = []
-            for rel, content in (spec.get("files") or {}).items():
-                dst = (cand_ws / str(rel)).resolve()
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_text(str(content), encoding="utf-8", newline="\n")
-                changed.append(str(rel))
-            passed, note = verify_fn(cand_ws)
-            return {
-                "status": "VERIFIED" if passed else "FAILED",
-                "verification": {"passed": bool(passed), "note": note},
-                "turns": 1,
-                "changed_files": changed,
-                "diff": "\n".join(changed),
-                "final_summary": note,
-            }
-
-        bo_res = BehaviorBestOfNEngine(llm=self.llm).run_code_best_of_n(
+        return _lr_resolve_best_of_n_worktrees(
+            self.llm,
+            workspace,
+            candidates,
+            verify_fn,
             objective=objective,
-            workspace=workspace,
-            runner_fn=_runner,
-            n=len(cand_list),
-            use_llm_judge=False,
-            parallel=len(cand_list) > 1,
-            post_sync_verify_fn=(lambda ws_p: bool(verify_fn(ws_p)[0])) if apply_winner else None,
+            apply_winner=apply_winner,
         )
-        return {
-            "ok": bool(bo_res.get("winner_candidate_id")) and bool(bo_res.get("winner_passed_oracle")) and not bool(bo_res.get("rolled_back")),
-            "best_of_n": bo_res,
-        }
 
     def run_live_best_of_n(
         self,
@@ -2184,102 +1858,19 @@ class AgentLoop:
         post_sync_verify_fn: Optional[Callable[[Path], bool]] = None,
     ) -> Dict[str, Any]:
         """Run up to `n` diverse live AgentLoop trajectories in isolated sandboxes with PYTHONPATH isolation and post-mortem escalation."""
-        import os
-        from am_ua.execution.best_of_n import BehaviorBestOfNEngine
-
-        strategies: Tuple[Tuple[str, str], ...] = (
-            ("react", "general_engineer"),
-            ("sparc", "tdd_enforcer"),
-            ("hierarchical", "build_error_resolver"),
-            ("react", "tdd_enforcer"),
-            ("sparc", "general_engineer"),
-        )
-        avail_provs = list(self.llm.available()) if self.llm and hasattr(self.llm, "available") else []
-        prov_schedule: List[Optional[str]] = []
-        for p in ("groq", "openrouter", "nvidia", "gemini", "cerebras"):
-            if p in avail_provs:
-                prov_schedule.append(p)
-        for p in avail_provs:
-            if p not in prov_schedule:
-                prov_schedule.append(p)
-        prior_notes: List[str] = []
-        run_records: List[AgentRunResult] = []
-        target_ws = Path(workspace).resolve()
-
-        def _live_runner(cand_ws: Path, idx: int) -> AgentRunResult:
-            wf, rl = strategies[(idx - 1) % len(strategies)]
-            pref_prov = prov_schedule[(idx - 1) % len(prov_schedule)] if prov_schedule else None
-            cand_obj = objective
-            if prior_notes:
-                cand_obj += (
-                    "\n\n[PRIOR ATTEMPT POST-MORTEM — DO NOT REPEAT FAILED APPROACH]\n"
-                    + "\n".join(prior_notes[-2:])
-                )
-            old_pypath = os.environ.get("PYTHONPATH")
-            py_parts = [str(cand_ws / "src"), str(cand_ws)] if (cand_ws / "src").is_dir() else [str(cand_ws)]
-            if old_pypath:
-                py_parts.append(old_pypath)
-            os.environ["PYTHONPATH"] = os.pathsep.join(py_parts)
-            try:
-                cand_engine = DurableExecutionEngine(cand_ws.parent / f"{cand_ws.name}_durable.db")
-                cand_loop = AgentLoop(
-                    engine=cand_engine,
-                    seal_guard=self.seal_guard,
-                    llm=self.llm,
-                    pc_engine=self.pc_engine,
-                    skill_forge=self.skill_forge,
-                )
-                res = cand_loop.run(
-                    objective=cand_obj,
-                    workspace=cand_ws,
-                    verify_cmd=verify_cmd,
-                    max_turns=max_turns,
-                    actor_provider=pref_prov,
-                    workflow=wf,
-                    role=rl,
-                    use_judge=use_judge,
-                    ace_context_rules=ace_context_rules,
-                )
-            finally:
-                if old_pypath is None:
-                    os.environ.pop("PYTHONPATH", None)
-                else:
-                    os.environ["PYTHONPATH"] = old_pypath
-
-            run_records.append(res)
-            passed = bool(res.verification and res.verification.get("passed"))
-            if not passed:
-                prior_notes.append(
-                    f"- Attempt {idx} ({wf}/{rl}) ended with status={res.status} turns={res.turns} changed={res.changed_files}: {str(res.final_summary)[:220]}"
-                )
-            return res
-
-        bo_res = BehaviorBestOfNEngine(llm=self.llm).run_code_best_of_n(
+        return _lr_run_live_best_of_n_trajectories(
+            AgentLoop,
+            seal_guard=self.seal_guard,
+            llm=self.llm,
+            pc_engine=self.pc_engine,
+            skill_forge=self.skill_forge,
             objective=objective,
-            workspace=target_ws,
-            runner_fn=_live_runner,
+            workspace=workspace,
+            verify_cmd=verify_cmd,
             n=n,
+            max_turns=max_turns,
             early_stop_on_first_verified=early_stop_on_first_verified,
-            use_llm_judge=False,
-            parallel=not early_stop_on_first_verified,
+            use_judge=use_judge,
+            ace_context_rules=ace_context_rules,
             post_sync_verify_fn=post_sync_verify_fn,
         )
-        agg_prompt = sum(int(r.tokens.get("prompt", 0)) for r in run_records)
-        agg_comp = sum(int(r.tokens.get("completion", 0)) for r in run_records)
-        agg_turns = sum(int(r.turns) for r in run_records)
-        agg_calls = sum(int(r.llm_calls) for r in run_records)
-        provs: List[str] = []
-        for r in run_records:
-            for p in r.actor_providers:
-                if p not in provs:
-                    provs.append(p)
-        return {
-            "ok": bool(bo_res.get("winner_passed_oracle")) and not bool(bo_res.get("rolled_back")),
-            "best_of_n": bo_res,
-            "attempts_run": len(run_records),
-            "turns_total": agg_turns,
-            "llm_calls_total": agg_calls,
-            "tokens_total": {"prompt": agg_prompt, "completion": agg_comp},
-            "providers": provs,
-            "last_status": run_records[-1].status if run_records else "NONE",
-        }

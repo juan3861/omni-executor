@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omni-executor"
-version = "15.1.0"
+version = "16.0.0"
 description = "OmniExecutor Agent: autonomous coding agent, hierarchical team orchestrator, self-healing browser and MCP/A2A/ACP harness"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -25,6 +25,9 @@ swebench = ["datasets>=2.18", "docker>=7.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+am_ua = ["py.typed"]
 
 [tool.pytest.ini_options]
 minversion = "7.0"

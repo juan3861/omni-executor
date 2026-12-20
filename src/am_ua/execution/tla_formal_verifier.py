@@ -994,33 +994,38 @@ class TemporalLivenessAnalyzer:
             on_stack: Set[str] = {start_node}
             fully_explored: Set[str] = set()
 
-            def _dfs(current: str) -> None:
+            def _dfs(
+                current: str,
+                _stack: List[str] = path_stack,
+                _on_stack: Set[str] = on_stack,
+                _explored: Set[str] = fully_explored,
+            ) -> None:
                 outgoing = adjacency.get(current, [])
                 if not outgoing:
-                    starvation_paths.append(list(path_stack))
+                    starvation_paths.append(list(_stack))
                     return
 
                 for nxt in outgoing:
                     if nxt in goal_set:
                         # This branch successfully reached Q
                         continue
-                    if nxt in on_stack:
+                    if nxt in _on_stack:
                         # Found a reachable cycle that avoids Q
-                        cycle_start_idx = path_stack.index(nxt)
-                        cycle_path = list(path_stack[cycle_start_idx:]) + [nxt]
+                        cycle_start_idx = _stack.index(nxt)
+                        cycle_path = list(_stack[cycle_start_idx:]) + [nxt]
                         if cycle_path not in livelock_cycles:
                             livelock_cycles.append(cycle_path)
                         continue
-                    if nxt in fully_explored:
+                    if nxt in _explored:
                         continue
 
-                    path_stack.append(nxt)
-                    on_stack.add(nxt)
-                    _dfs(nxt)
-                    on_stack.remove(nxt)
-                    path_stack.pop()
+                    _stack.append(nxt)
+                    _on_stack.add(nxt)
+                    _dfs(nxt, _stack, _on_stack, _explored)
+                    _on_stack.remove(nxt)
+                    _stack.pop()
 
-                fully_explored.add(current)
+                _explored.add(current)
 
             _dfs(start_node)
 

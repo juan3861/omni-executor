@@ -20,7 +20,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 
 MAX_SPAWN_DEPTH = 2

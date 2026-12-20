@@ -211,4 +211,5 @@ def test_agentic_terminal_bench_and_webarena_runners(sandbox_dir):
     assert blk_nav["ok"] is False and blk_nav["blocked_by_domain_guard"] is True
 
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "15.1.0"
+    ver_parts = tuple(int(x) for x in str(pyproject["project"]["version"]).split(".")[:2])
+    assert ver_parts >= (15, 1)

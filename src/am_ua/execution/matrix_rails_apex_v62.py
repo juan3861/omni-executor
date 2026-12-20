@@ -142,6 +142,8 @@ def execute_apex_v62(
         def _run_rail_tool(r_name: str, r_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
             if execute_rail_fn is not None:
                 return execute_rail_fn(r_name, ws, params=dict(r_params or {}))
+            from am_ua.execution.deterministic_matrix_100 import execute_matrix_69_rail
+
             return execute_matrix_69_rail(r_name, ws, dict(r_params or {}))
 
         def _read_text_tool(rel_p: str) -> str:

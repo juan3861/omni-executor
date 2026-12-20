@@ -12,7 +12,7 @@ import json
 import math
 import os
 import re
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 from am_ua.contracts.contracts import default_temp_dir
 

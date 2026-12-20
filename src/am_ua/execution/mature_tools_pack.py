@@ -117,11 +117,15 @@ def _parse_codex_patch_text(patch_text: str) -> List[Dict[str, Any]]:
             new_buf: List[str] = []
             in_hunk = False
 
-            def _flush_hunk() -> None:
-                if old_buf or new_buf:
-                    hunks.append({"old": "\n".join(old_buf), "new": "\n".join(new_buf)})
-                    old_buf.clear()
-                    new_buf.clear()
+            def _flush_hunk(
+                _hunks: List[Dict[str, str]] = hunks,
+                _old_buf: List[str] = old_buf,
+                _new_buf: List[str] = new_buf,
+            ) -> None:
+                if _old_buf or _new_buf:
+                    _hunks.append({"old": "\n".join(_old_buf), "new": "\n".join(_new_buf)})
+                    _old_buf.clear()
+                    _new_buf.clear()
 
             while i < n and not lines[i].startswith("*** "):
                 cur = lines[i]

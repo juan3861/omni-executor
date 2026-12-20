@@ -23,6 +23,7 @@ Sovereign Single-State-Owner Kernel orchestrating all 12 organs without split-br
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -30,7 +31,10 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional
+
+if TYPE_CHECKING:
+    from am_ua.execution.agent_loop import AgentLoop
 
 from am_ua import PROJECT_ROOT
 from am_ua.cognition import ProactiveHierarchicalPlanner, URENeuroSymbolicBridge
@@ -629,6 +633,8 @@ class AetherMindUniversalAgent:
                 "proactive_workflow_ready": True,
                 "trusted_catalog_ready": True,
                 "trusted_catalog_counts": self.skill_catalog.counts_fast(),
+                "otel_tracing_ready": True,
+                "otel_endpoint_configured": bool(str(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")).strip()),
             }
             sp["attributes"]["healthy"] = all(
                 [
@@ -832,6 +838,59 @@ class AetherMindUniversalAgent:
             seal_guard=self.seal_guard,
             memory_provider=self.memory,
         )
+
+    def build_live_team_worker(
+        self,
+        workspace: Path | str,
+        *,
+        max_turns: int = 12,
+        llm: Optional[Any] = None,
+        verify_cmd: Optional[str] = None,
+        enable_zero_token_offload: bool = True,
+    ) -> Callable[[str, str, Path], Dict[str, Any]]:
+        """Build a live `AgentLoop`-backed `worker_fn` for `subagent_bus.orchestrate_team(...)`."""
+        from am_ua.execution.agent_loop import AgentLoop
+
+        target_ws = Path(workspace).resolve()
+        team_db_dir = self.data_dir / "team_sessions"
+        team_db_dir.mkdir(parents=True, exist_ok=True)
+        shared_llm = llm if llm is not None else self.agent_loop.llm
+
+        def _worker(session_id: str, member_objective: str, _ws_hint: Path) -> Dict[str, Any]:
+            ws_dir = target_ws if target_ws.is_dir() else Path(_ws_hint).resolve()
+            safe_sid = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in str(session_id))[:48]
+            loop = AgentLoop(
+                engine=DurableExecutionEngine(team_db_dir / f"{safe_sid}.db"),
+                seal_guard=self.seal_guard,
+                llm=shared_llm,
+                trace_dir=self.data_dir / "agent_traces",
+                pc_engine=self.pc_automation,
+                skill_forge=self.skill_forge,
+                memory_provider=self.memory,
+                skill_catalog_store=self.skill_catalog,
+            )
+            res = loop.run(
+                member_objective,
+                ws_dir,
+                verify_cmd=verify_cmd,
+                mission_id=safe_sid,
+                max_turns=max_turns,
+                use_judge=False,
+                enable_zero_token_offload=enable_zero_token_offload,
+            )
+            passed = str(res.status).startswith("VERIFIED") or res.status == "COMPLETED_UNVERIFIED"
+            return {
+                "ok": passed,
+                "status": res.status,
+                "summary": res.final_summary,
+                "turns": res.turns,
+                "tokens_used": int(res.tokens.get("prompt", 0)) + int(res.tokens.get("completion", 0)),
+                "changed_files": res.changed_files,
+                "otel_trace_id": res.otel_trace_id,
+                "otel_spans_count": res.otel_spans_count,
+            }
+
+        return _worker
 
     def run_deterministic_rail(
         self,

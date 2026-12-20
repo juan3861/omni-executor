@@ -14,7 +14,27 @@ if os.name == "nt":
         os.environ["TEMP"] = _SAFE_TEMP
         os.environ["TMPDIR"] = _SAFE_TEMP
 
-__version__ = "4.1.0"
+def _resolve_package_version() -> str:
+    pyproject = os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")), "pyproject.toml")
+    if os.path.isfile(pyproject):
+        try:
+            import tomllib
+
+            with open(pyproject, "rb") as fh:
+                ver = tomllib.load(fh).get("project", {}).get("version")
+            if isinstance(ver, str) and ver.strip():
+                return ver.strip()
+        except Exception:
+            pass
+    try:
+        from importlib.metadata import version
+
+        return version("omni-executor")
+    except Exception:
+        return "16.0.0"
+
+
+__version__ = _resolve_package_version()
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 

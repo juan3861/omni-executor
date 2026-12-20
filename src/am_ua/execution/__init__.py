@@ -62,6 +62,12 @@ from .agent_events import (
     ExecutionBudgetWatchdog,
     OTLPLiveExporter,
 )
+from .otel_tracing import (
+    OmniSpan,
+    OmniTracer,
+    StructuredJsonLogger,
+    summarize_trace_dir,
+)
 from .modality_router import (
     HybridModalityRouter,
     ModalityDecision,
@@ -123,6 +129,10 @@ __all__ = [
     "AgentRuntimeEventBus",
     "ExecutionBudgetWatchdog",
     "OTLPLiveExporter",
+    "OmniSpan",
+    "OmniTracer",
+    "StructuredJsonLogger",
+    "summarize_trace_dir",
     "HybridModalityRouter",
     "ModalityDecision",
     "ModalityType",

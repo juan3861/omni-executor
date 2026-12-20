@@ -22,7 +22,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .
-          pip install pytest numpy
+          pip install pytest numpy ruff mypy build
+
+      - name: Ruff latent bug-class gate (zero E9/F821/F822/F811/F823/B023)
+        run: |
+          ruff check src/am_ua --select E9,F821,F822,F811,F823,B023
+
+      - name: Mypy strict typing gate on core typed modules
+        run: |
+          mypy --ignore-missing-imports src/am_ua/runtime/agentic_cli_io.py src/am_ua/runtime/batch_manifest.py src/am_ua/runtime/chain_and_watch.py src/am_ua/execution/file_state_and_shadow.py src/am_ua/execution/agent_events.py src/am_ua/gui/browser_enhancements.py src/am_ua/security/secret_redactor.py src/am_ua/execution/otel_tracing.py src/am_ua/execution/workspace_shell.py src/am_ua/cli_parser.py src/am_ua/cognition/llm_pricing_and_specs.py src/am_ua/cognition/llm_protocols.py src/am_ua/execution/loop_recovery_and_bon.py
+
+      - name: Wheel packaging & PEP 561 py.typed smoke check
+        run: |
+          python -m build --wheel --outdir .ci_wheel_dist
+          python -c "import glob, zipfile; whls = glob.glob('.ci_wheel_dist/*.whl'); assert len(whls) == 1; names = zipfile.ZipFile(whls[0]).namelist(); assert 'am_ua/py.typed' in names, 'Missing py.typed in wheel'; print('Wheel OK:', whls[0], 'files:', len(names))"
+          rm -rf .ci_wheel_dist
 
       - name: Static security scan (AgentShield Grade A)
         run: |
@@ -41,7 +55,7 @@ jobs:
           python -c "
           import pathlib, re
           root = pathlib.Path('.').resolve()
-          docs = ['README.md', 'docs/ENGINEERING_AND_MATH_MANUAL.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'llms.txt']
+          docs = ['README.md', 'CHANGELOG.md', 'docs/ENGINEERING_AND_MATH_MANUAL.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'llms.txt']
           for rel in docs:
               txt = (root / rel).read_text(encoding='utf-8')
               assert len(re.findall(r'aethermind', txt, re.I)) == 0, f'Unexpected codename in {rel}'
@@ -159,9 +173,9 @@ jobs:
           print("ALL_PORTABLE_CI_CHECKS_PASSED")
           PY
 
-      - name: Pytest v5.0 to v15.4, Triad Memory & AgentDojo Red-Team
+      - name: Pytest v5.0 to v16.0, Triad Memory & AgentDojo Red-Team
         run: |
-          pytest tests/test_p3_triad_memory.py tests/test_v50_seven_layers_300_gears.py tests/test_v51_live_wiring_lsp_daemon.py tests/test_v52_tier1_modular_lsp_daemon_cli.py tests/test_v53_swebench_rail29_daemon_worker_fs.py tests/test_v54_hyperfleet_1000_agents_zero_copy.py tests/test_v55_100_deterministic_rails_matrix.py tests/test_v56_openhands_maximum_extraction.py tests/test_v58_120_rails_token_latency_savers.py tests/test_v60_apex_2077_senior_agi_organs.py tests/test_v61_tla_raft_cpu_cache_frontiers.py tests/test_v62_top100_live_wiring_no_stubs.py tests/test_v70_full_spectrum_220_rails_silicon_ci.py tests/test_v80_native_tool_calling_caching_mcp.py tests/test_v81_worktree_swarm_portable_memory.py tests/test_v82_playbooks_native_som_swebench.py tests/test_agentdojo_redteam_suite.py tests/test_v90_ui_playbooks_ast_modular.py tests/test_v100_portable_docker_release.py tests/test_v110_agi_determinism_supremacy.py tests/test_v120_openjarvis_supremacy.py tests/test_v130_industrial_tier1.py tests/test_v140_nod_personal_agent.py tests/test_v141_mature_tools_pack.py tests/test_v142_trusted_skill_hub.py tests/test_v150_top1_readiness.py tests/test_v151_audited_resilience.py tests/test_v152_tripo_gears.py tests/test_v153_industrial_ceiling.py tests/test_v154_sota_github_gears.py --basetemp=.ci_pytest_tmp -v
+          pytest tests/test_p3_triad_memory.py tests/test_v50_seven_layers_300_gears.py tests/test_v51_live_wiring_lsp_daemon.py tests/test_v52_tier1_modular_lsp_daemon_cli.py tests/test_v53_swebench_rail29_daemon_worker_fs.py tests/test_v54_hyperfleet_1000_agents_zero_copy.py tests/test_v55_100_deterministic_rails_matrix.py tests/test_v56_openhands_maximum_extraction.py tests/test_v58_120_rails_token_latency_savers.py tests/test_v60_apex_2077_senior_agi_organs.py tests/test_v61_tla_raft_cpu_cache_frontiers.py tests/test_v62_top100_live_wiring_no_stubs.py tests/test_v70_full_spectrum_220_rails_silicon_ci.py tests/test_v80_native_tool_calling_caching_mcp.py tests/test_v81_worktree_swarm_portable_memory.py tests/test_v82_playbooks_native_som_swebench.py tests/test_agentdojo_redteam_suite.py tests/test_v90_ui_playbooks_ast_modular.py tests/test_v100_portable_docker_release.py tests/test_v110_agi_determinism_supremacy.py tests/test_v120_openjarvis_supremacy.py tests/test_v130_industrial_tier1.py tests/test_v140_nod_personal_agent.py tests/test_v141_mature_tools_pack.py tests/test_v142_trusted_skill_hub.py tests/test_v150_top1_readiness.py tests/test_v151_audited_resilience.py tests/test_v152_tripo_gears.py tests/test_v153_industrial_ceiling.py tests/test_v154_sota_github_gears.py tests/test_v160_elite_industrial.py --basetemp=.ci_pytest_tmp -v
           rm -rf .ci_pytest_tmp
 
   verify-windows:
@@ -179,7 +193,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .
-          pip install pytest numpy
+          pip install pytest numpy ruff mypy build
+
+      - name: Ruff latent bug-class gate (zero E9/F821/F822/F811/F823/B023)
+        run: |
+          ruff check src/am_ua --select E9,F821,F822,F811,F823,B023
+
+      - name: Mypy strict typing gate on core typed modules
+        run: |
+          mypy --ignore-missing-imports src/am_ua/runtime/agentic_cli_io.py src/am_ua/runtime/batch_manifest.py src/am_ua/runtime/chain_and_watch.py src/am_ua/execution/file_state_and_shadow.py src/am_ua/execution/agent_events.py src/am_ua/gui/browser_enhancements.py src/am_ua/security/secret_redactor.py src/am_ua/execution/otel_tracing.py src/am_ua/execution/workspace_shell.py src/am_ua/cli_parser.py src/am_ua/cognition/llm_pricing_and_specs.py src/am_ua/cognition/llm_protocols.py src/am_ua/execution/loop_recovery_and_bon.py
+
+      - name: Wheel packaging & PEP 561 py.typed smoke check
+        run: |
+          python -m build --wheel --outdir .ci_wheel_dist
+          python -c "import glob, zipfile; whls = glob.glob('.ci_wheel_dist/*.whl'); assert len(whls) == 1; names = zipfile.ZipFile(whls[0]).namelist(); assert 'am_ua/py.typed' in names, 'Missing py.typed in wheel'; print('Wheel OK:', whls[0], 'files:', len(names))"
+          rm -rf .ci_wheel_dist
 
       - name: Static security scan (AgentShield Grade A) & CLI smoke
         run: |
@@ -196,7 +224,8 @@ jobs:
           omni-executor completion pwsh
           omni-executor det parse-chain "preflight,lint:src,patch:a.py,test:pytest"
           omni-executor det run-playbook code_patch_and_verify --dry-run --vars '{"path":"a.py","old":"1","new":"2","verify_cmd":"pytest"}'
+          omni-executor telemetry status
 
       - name: Windows Win32 DPAPI, Contracts, Playbooks & Portability Tests
         run: |
-          pytest tests/test_p1_contracts_durable.py tests/test_v82_playbooks_native_som_swebench.py tests/test_v90_ui_playbooks_ast_modular.py tests/test_v100_portable_docker_release.py tests/test_v110_agi_determinism_supremacy.py tests/test_v120_openjarvis_supremacy.py tests/test_v130_industrial_tier1.py tests/test_v140_nod_personal_agent.py tests/test_v141_mature_tools_pack.py tests/test_v142_trusted_skill_hub.py tests/test_v150_top1_readiness.py tests/test_v151_audited_resilience.py tests/test_v152_tripo_gears.py tests/test_v153_industrial_ceiling.py tests/test_v154_sota_github_gears.py --basetemp=.ci_win_tmp -v
+          pytest tests/test_p1_contracts_durable.py tests/test_v82_playbooks_native_som_swebench.py tests/test_v90_ui_playbooks_ast_modular.py tests/test_v100_portable_docker_release.py tests/test_v110_agi_determinism_supremacy.py tests/test_v120_openjarvis_supremacy.py tests/test_v130_industrial_tier1.py tests/test_v140_nod_personal_agent.py tests/test_v141_mature_tools_pack.py tests/test_v142_trusted_skill_hub.py tests/test_v150_top1_readiness.py tests/test_v151_audited_resilience.py tests/test_v152_tripo_gears.py tests/test_v153_industrial_ceiling.py tests/test_v154_sota_github_gears.py tests/test_v160_elite_industrial.py --basetemp=.ci_win_tmp -v

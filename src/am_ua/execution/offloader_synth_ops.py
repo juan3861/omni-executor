@@ -562,8 +562,6 @@ def off_codegen_sql_to_python(
 
 def off_os_sql_query(cls, workspace: Path, *, sql: str = "SELECT path, size_bytes FROM files ORDER BY size_bytes DESC LIMIT 20") -> Dict[str, Any]:
     """Expose workspace files and sanitized env vars as SQLite virtual tables (osquery-style)."""
-    import os
-
     ws = Path(workspace).resolve()
     q_clean = sql.strip()
     if not q_clean.lower().startswith("select"):

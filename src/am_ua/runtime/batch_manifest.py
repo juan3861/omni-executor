@@ -341,8 +341,8 @@ class BatchManifestRunner:
                     job_state["attempts"] = attempt
                 created_this_attempt: List[Dict[str, Any]] = []
 
-                def _record_task(task_meta: Dict[str, Any]) -> None:
-                    created_this_attempt.append(dict(task_meta))
+                def _record_task(task_meta: Dict[str, Any], _created: List[Dict[str, Any]] = created_this_attempt) -> None:
+                    _created.append(dict(task_meta))
                     with self._lock:
                         job_state.setdefault("tasks", []).append(dict(task_meta))
                     self._save_state(state)
