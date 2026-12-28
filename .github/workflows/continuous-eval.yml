@@ -53,11 +53,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install package and pytest
+      - name: Install package and test dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e .
-          pip install pytest
+          pip install pytest numpy
 
       - name: Harness Self-Qualification (Oracle 100% & Anti-Vacuity 0%)
         run: |
@@ -70,8 +70,12 @@ jobs:
               [sys.executable, "-m", "am_ua.cli", "--ndjson", "eval", "run",
                "--suite", "all", "--mode", "oracle", "--label", "ci-oracle",
                "--concurrency", "2", "--db", db, "--out-md", "eval_oracle_report.md"],
-              capture_output=True, text=True, check=True
+              capture_output=True, text=True, check=False
           )
+          if p_oracle.returncode != 0:
+              print("ORACLE STDOUT:", p_oracle.stdout[-2000:])
+              print("ORACLE STDERR:", p_oracle.stderr[-2000:], file=sys.stderr)
+              sys.exit(p_oracle.returncode)
           oracle_res = json.loads(p_oracle.stdout.strip().splitlines()[-1])
           print("ORACLE_SUMMARY:", json.dumps(oracle_res["summary"], indent=2))
           assert oracle_res["summary"]["pass_at_1"] == 1.0, oracle_res["summary"]
@@ -82,8 +86,12 @@ jobs:
               [sys.executable, "-m", "am_ua.cli", "--ndjson", "eval", "run",
                "--suite", "all", "--mode", "baseline_noop", "--label", "ci-noop",
                "--concurrency", "2", "--db", db],
-              capture_output=True, text=True, check=True
+              capture_output=True, text=True, check=False
           )
+          if p_noop.returncode != 0:
+              print("NOOP STDOUT:", p_noop.stdout[-2000:])
+              print("NOOP STDERR:", p_noop.stderr[-2000:], file=sys.stderr)
+              sys.exit(p_noop.returncode)
           noop_res = json.loads(p_noop.stdout.strip().splitlines()[-1])
           print("NOOP_SUMMARY:", json.dumps(noop_res["summary"], indent=2))
           assert noop_res["summary"]["pass_at_1"] == 0.0, noop_res["summary"]
