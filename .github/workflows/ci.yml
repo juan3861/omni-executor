@@ -30,7 +30,7 @@ jobs:
 
       - name: Mypy strict typing gate on core typed modules
         run: |
-          mypy --ignore-missing-imports @.github/mypy_strict_modules.txt
+          mypy --ignore-missing-imports '@.github/mypy_strict_modules.txt'
 
       - name: Wheel packaging & PEP 561 py.typed smoke check
         run: |
@@ -200,7 +200,7 @@ jobs:
 
       - name: Mypy strict typing gate on core typed modules
         run: |
-          mypy --ignore-missing-imports @.github/mypy_strict_modules.txt
+          mypy --ignore-missing-imports '@.github/mypy_strict_modules.txt'
 
       - name: Wheel packaging & PEP 561 py.typed smoke check
         run: |
