@@ -44,6 +44,13 @@ from am_ua.execution.eval_task_packs import (
     load_external_dataset_tasks,
     materialise_task_workspace,
 )
+from am_ua.execution.hermetic_sandbox_bridge import (
+    HermeticSandboxBridge,
+    SANDBOX_POLICY_HOST_ALLOWED,
+    SANDBOX_POLICY_PREFER_ISOLATED,
+    SANDBOX_POLICY_STRICT,
+    SandboxIsolationRequiredError,
+)
 from am_ua.execution.otel_tracing import OmniTracer
 from am_ua.execution.swebench_harness import SWEBenchHarness
 from am_ua.governance.seal_guard import ConstitutionSealGuard, ConstitutionalViolationError
@@ -58,6 +65,7 @@ FAILURE_BUDGET = "BUDGET_EXHAUSTED"
 FAILURE_LLM_UNAVAILABLE = "LLM_UNAVAILABLE"
 FAILURE_CANCELLED = "CANCELLED"
 FAILURE_INFRA = "INFRA_ERROR"
+FAILURE_SANDBOX_BLOCKED = "SANDBOX_ISOLATION_REQUIRED"
 
 ALL_FAILURE_CATEGORIES: Tuple[str, ...] = (
     FAILURE_RESOLVED,
@@ -69,6 +77,7 @@ ALL_FAILURE_CATEGORIES: Tuple[str, ...] = (
     FAILURE_LLM_UNAVAILABLE,
     FAILURE_CANCELLED,
     FAILURE_INFRA,
+    FAILURE_SANDBOX_BLOCKED,
 )
 
 FREE_TIER_PROVIDERS: Set[str] = {"groq", "ollama", "cerebras", "sambanova", "nvidia"}
@@ -152,6 +161,8 @@ def _classify_failure(
         return FAILURE_RESOLVED
     if not anti_tamper_ok:
         return FAILURE_ANTI_TAMPER
+    if "SANDBOX_ISOLATION_REQUIRED" in (infra_error or ""):
+        return FAILURE_SANDBOX_BLOCKED
     if infra_error:
         return FAILURE_INFRA
     sr_low = (stop_reason or "").lower()
@@ -896,10 +907,23 @@ class ContinuousEvalHarness:
         use_wsl_namespace: bool,
         docker_image: str,
         python_exe: str,
+        sandbox_policy: str = SANDBOX_POLICY_HOST_ALLOWED,
     ) -> Tuple[bool, bool, bool, bool, str]:
         """Return `(passed, fail_to_pass_ok, pass_to_pass_ok, timed_out, tail_output)`."""
         if not anti_tamper_ok:
             return False, False, False, False, "ANTI_TAMPER_VIOLATION: visible/baseline tests modified"
+
+        eff_docker = use_docker
+        eff_wsl = use_wsl_namespace
+        if sandbox_policy in (SANDBOX_POLICY_STRICT, SANDBOX_POLICY_PREFER_ISOLATED) and not eff_docker and not eff_wsl:
+            bridge = HermeticSandboxBridge(self.project_root / "vendor" / "hermetic_sandbox")
+            decision = bridge.resolve_backend(policy=sandbox_policy)
+            if decision["backend"] == "docker_hardened":
+                eff_docker = True
+            elif decision["backend"] == "wsl_namespace_hermetic":
+                eff_wsl = True
+            elif sandbox_policy == SANDBOX_POLICY_STRICT and not decision.get("isolated"):
+                raise SandboxIsolationRequiredError("Strict sandbox policy rejected non-isolated execution")
 
         if task.suite == "swebench":
             applied = False
@@ -911,8 +935,8 @@ class ContinuousEvalHarness:
                 f2p_res = SWEBenchHarness._run_pytest_targets(
                     ws,
                     list(task.fail_to_pass),
-                    use_docker=use_docker,
-                    use_wsl_namespace=use_wsl_namespace,
+                    use_docker=eff_docker,
+                    use_wsl_namespace=eff_wsl,
                     docker_image=docker_image,
                     repo=task.repo,
                     python_exe=python_exe,
@@ -920,8 +944,8 @@ class ContinuousEvalHarness:
                 p2p_res = SWEBenchHarness._run_pytest_targets(
                     ws,
                     list(task.pass_to_pass),
-                    use_docker=use_docker,
-                    use_wsl_namespace=use_wsl_namespace,
+                    use_docker=eff_docker,
+                    use_wsl_namespace=eff_wsl,
                     docker_image=docker_image,
                     repo=task.repo,
                     python_exe=python_exe,
@@ -947,7 +971,7 @@ class ContinuousEvalHarness:
             return False, False, False, False, "Missing verify_cmd for terminal_bench task"
 
         try:
-            if use_docker:
+            if eff_docker:
                 docker_bin = shutil.which("docker")
                 if not docker_bin:
                     return False, False, False, False, "docker CLI not found"
@@ -963,7 +987,7 @@ class ContinuousEvalHarness:
                     timeout=int(max(10.0, task.timeout_s)),
                     check=False,
                 )
-            elif use_wsl_namespace and sys.platform == "win32":
+            elif eff_wsl and sys.platform == "win32":
                 cmd_list = SWEBenchHarness.build_wsl_namespace_command(ws, raw_cmd, network_none=True)
                 proc = subprocess.run(
                     cmd_list,
@@ -1013,6 +1037,7 @@ class ContinuousEvalHarness:
         keep_workspaces: bool,
         python_exe: str,
         tracer: Optional[OmniTracer],
+        sandbox_policy: str = SANDBOX_POLICY_HOST_ALLOWED,
     ) -> EvalTaskOutcome:
         run_ws_parent = self.work_root / run_id / f"{task.task_id}_a{attempt_idx}_{uuid.uuid4().hex[:6]}"
         ws = run_ws_parent / "ws"
@@ -1170,8 +1195,13 @@ class ContinuousEvalHarness:
                     use_wsl_namespace=use_wsl_namespace,
                     docker_image=docker_image,
                     python_exe=python_exe,
+                    sandbox_policy=sandbox_policy,
                 )
                 timed_out = timed_out or ver_timed_out
+        except SandboxIsolationRequiredError as exc:
+            infra_error = f"SANDBOX_ISOLATION_REQUIRED: {exc}"
+            verifier_tail = infra_error
+            passed = False
         except Exception as exc:
             infra_error = f"{type(exc).__name__}: {str(exc)[:400]}"
             verifier_tail = infra_error
@@ -1239,6 +1269,7 @@ class ContinuousEvalHarness:
         use_docker: bool = False,
         use_wsl_namespace: bool = False,
         docker_image: str = "python:3.11-slim",
+        sandbox_policy: str = SANDBOX_POLICY_HOST_ALLOWED,
         resume_run_id: Optional[str] = None,
         llm_client: Optional[Any] = None,
         solver_fn: Optional[Callable[[Path, EvalTaskSpec], Dict[str, Any]]] = None,
@@ -1334,6 +1365,7 @@ class ContinuousEvalHarness:
                 keep_workspaces=keep_workspaces,
                 python_exe=python_exe,
                 tracer=tracer,
+                sandbox_policy=sandbox_policy,
             )
             with budget_lock:
                 spent_usd += outcome.cost_usd
@@ -1410,6 +1442,7 @@ __all__ = [
     "FAILURE_LLM_UNAVAILABLE",
     "FAILURE_NO_PATCH",
     "FAILURE_RESOLVED",
+    "FAILURE_SANDBOX_BLOCKED",
     "FAILURE_TEST_FAIL",
     "FAILURE_TIMEOUT",
     "RegressionGatePolicy",

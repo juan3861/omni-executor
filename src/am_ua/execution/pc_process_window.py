@@ -28,7 +28,10 @@ def _get_psutil() -> Any:
     except ImportError:
         return None
 
-import numpy as np
+try:
+    import numpy as np  # type: ignore[import-not-found]
+except ImportError:
+    np = None  # type: ignore[assignment]
 try:
     from PIL import Image, ImageDraw, ImageFont
 except ImportError:  # optional desktop visual extra (`pillow`)

@@ -265,6 +265,7 @@ def main(argv: list[str] | None = None) -> int:
                 use_docker=bool(args.docker),
                 use_wsl_namespace=bool(args.wsl_namespace),
                 docker_image=args.docker_image,
+                sandbox_policy=getattr(args, "sandbox_policy", "host_allowed"),
                 resume_run_id=args.resume,
                 keep_workspaces=bool(args.keep_workspaces),
                 out_markdown=args.out_md,

@@ -350,6 +350,12 @@ def build_cli_parser(root: Path) -> Tuple[argparse.ArgumentParser, Any]:
     p_eval.add_argument("--docker", action="store_true", help="Run verifiers inside --network=none hardened Docker container")
     p_eval.add_argument("--wsl-namespace", action="store_true", help="Run verifiers inside WSL2 isolated Linux namespaces (Windows)")
     p_eval.add_argument("--docker-image", default="python:3.11-slim", help="Docker image for verifier containers")
+    p_eval.add_argument(
+        "--sandbox-policy",
+        default="host_allowed",
+        choices=["strict", "prefer_isolated", "host_allowed"],
+        help="Sandbox isolation policy (strict fails closed with zero silent host fallback)",
+    )
     p_eval.add_argument("--resume", default=None, help="Resume an existing run_id skipping completed (task_id, attempt) pairs")
     p_eval.add_argument("--run-id", default=None, help="Target run_id (for report/export; defaults to latest run)")
     p_eval.add_argument("--baseline", default=None, help="Baseline run_id (for compare/gate/report)")

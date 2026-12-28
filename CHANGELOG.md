@@ -3,6 +3,21 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [16.5.0] - 2026-12-28
+
+### Added
+- **Fail-Closed Sandbox Policy Engine** (`src/am_ua/execution/hermetic_sandbox_bridge.py`, `continuous_eval.py`, `cli_parser.py`):
+  - Added `SandboxIsolationRequiredError`, `probe_isolation_backends()`, `resolve_backend()`, and `run_governed_command(..., policy="strict"|"prefer_isolated"|"host_allowed")`: under `strict`, execution fails closed with **zero silent fallback to host shell** when Docker (`--network=none --cap-drop=ALL`), WSL2 namespaces, or Hermetic MicroVM are unavailable.
+  - Wired `--sandbox-policy` into `omni eval run` and `ContinuousEvalHarness` (`SANDBOX_ISOLATION_REQUIRED` failure class).
+- **Cross-Platform Strict `mypy` Gate Expanded 31 → 85 Core Modules (66.9% of Codebase)**:
+  - Centralized in `.github/mypy_strict_modules.txt` and enforced on both `ubuntu-latest` (`linux`) and `windows-latest` (`win32`).
+
+### Fixed
+- **True Zero-Dependency Standalone Wheel Packaging (`pip install --no-deps`)**:
+  - Guarded optional `numpy` imports with pure-Python stdlib fallback in `sona_memory.py` and desktop `pc_*.py` modules, and added standalone `MemoryProvider` fallback in `triad_provider.py` when vendored `hermes_agent` is absent — verified in isolated `--no-deps` venv (`release.yml`).
+- **Deterministic SQLite-WAL High-Contention Test Drain** (`src/am_ua/runtime/severe_resilience.py`):
+  - Eliminated Windows CI race condition where concurrent `enqueue`/`claim_next` interleaving across 12 threads could leave tasks queued at thread exit.
+
 ## [16.4.0] - 2026-12-28
 
 ### Added

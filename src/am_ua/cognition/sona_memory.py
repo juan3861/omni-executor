@@ -2,6 +2,8 @@
 
 Inspired by Ruflo's AgentDB (HNSW-style vector similarity) and SONA
 (Self-Optimizing Neural Architecture) Q-utility strategy routing.
+Uses NumPy when installed and falls back transparently to pure Python stdlib
+so `pip install --no-deps omni-executor` remains 100% zero-dependency.
 """
 
 from __future__ import annotations
@@ -11,31 +13,49 @@ import json
 import math
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
+np: Any
+try:
+    import numpy as _np  # type: ignore[import-not-found]
+    np = _np
+except ImportError:  # pure-Python stdlib fallback
+    np = None
 
 
 _TOKEN_RX = re.compile(r"[a-z0-9_]{2,}")
 
 
-def _embed_text(text: str, dim: int = 128) -> np.ndarray:
+def _embed_text(text: str, dim: int = 128) -> Any:
     """Deterministic sub-millisecond signed hash-projection embedding (L2-normalized)."""
-    vec = np.zeros(dim, dtype=np.float32)
     tokens = _TOKEN_RX.findall((text or "").lower())
-    if not tokens:
+    grams = list(tokens) + [f"{tokens[i]}_{tokens[i+1]}" for i in range(len(tokens) - 1)] if tokens else []
+    if np is not None:
+        vec = np.zeros(dim, dtype=np.float32)
+        for g in grams:
+            digest = hashlib.blake2b(g.encode("utf-8"), digest_size=8).digest()
+            idx = int.from_bytes(digest[:4], "little") % dim
+            sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+            vec[idx] += sign
+        norm = float(np.linalg.norm(vec))
+        if norm > 1e-9:
+            vec /= norm
         return vec
-    # Unigrams + bigrams for richer semantic matching
-    grams = list(tokens) + [f"{tokens[i]}_{tokens[i+1]}" for i in range(len(tokens) - 1)]
+
+    py_vec = [0.0] * dim
     for g in grams:
         digest = hashlib.blake2b(g.encode("utf-8"), digest_size=8).digest()
         idx = int.from_bytes(digest[:4], "little") % dim
         sign = 1.0 if (digest[4] & 1) == 0 else -1.0
-        vec[idx] += sign
-    norm = float(np.linalg.norm(vec))
+        py_vec[idx] += sign
+    norm = math.sqrt(sum(v * v for v in py_vec))
     if norm > 1e-9:
-        vec /= norm
-    return vec
+        py_vec = [v / norm for v in py_vec]
+    return py_vec
+
+
+def _dot(a: Sequence[float], b: Sequence[float]) -> float:
+    return sum(x * y for x, y in zip(a, b))
 
 
 class SONAVectorMemory:
@@ -45,7 +65,7 @@ class SONAVectorMemory:
         self.dim = dim
         self.storage_path = Path(storage_path) if storage_path else None
         self.episodes: List[Dict[str, Any]] = []
-        self._vectors: Optional[np.ndarray] = None
+        self._vectors: Optional[Any] = None
         self.q_table: Dict[str, Dict[str, float]] = {}  # strategy_key -> {"q": float, "n": int}
         if self.storage_path and self.storage_path.is_file():
             self._load()
@@ -70,7 +90,8 @@ class SONAVectorMemory:
         if not self.episodes:
             self._vectors = None
             return
-        self._vectors = np.vstack([_embed_text(ep.get("objective", ""), dim=self.dim) for ep in self.episodes])
+        embedded = [_embed_text(ep.get("objective", ""), dim=self.dim) for ep in self.episodes]
+        self._vectors = np.vstack(embedded) if np is not None else embedded
 
     def record_episode(
         self,
@@ -109,11 +130,15 @@ class SONAVectorMemory:
         if not self.episodes or self._vectors is None:
             return []
         q_vec = _embed_text(query, dim=self.dim)
-        sims = self._vectors @ q_vec
+        if np is not None:
+            sims_raw = self._vectors @ q_vec
+            sims = [float(sims_raw[i]) for i in range(len(self.episodes))]
+        else:
+            sims = [_dot(row, q_vec) for row in self._vectors]
         q_toks = set(_TOKEN_RX.findall((query or "").lower()))
         scored: List[Tuple[float, Dict[str, Any]]] = []
         for idx, ep in enumerate(self.episodes):
-            cos = float(sims[idx])
+            cos = sims[idx]
             ep_toks = set(_TOKEN_RX.findall(ep.get("objective", "").lower()))
             jacc = (len(q_toks & ep_toks) / max(1, len(q_toks | ep_toks))) if q_toks else 0.0
             hybrid = 0.7 * cos + 0.3 * jacc

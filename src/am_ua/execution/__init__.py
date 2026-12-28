@@ -100,6 +100,13 @@ from .eval_task_packs import (
     get_builtin_suite,
     load_external_dataset_tasks,
 )
+from .hermetic_sandbox_bridge import (
+    HermeticSandboxBridge,
+    SANDBOX_POLICY_HOST_ALLOWED,
+    SANDBOX_POLICY_PREFER_ISOLATED,
+    SANDBOX_POLICY_STRICT,
+    SandboxIsolationRequiredError,
+)
 from .continuous_eval import (
     ContinuousEvalHarness,
     ContinuousEvalStore,
@@ -174,6 +181,11 @@ __all__ = [
     "TERMINAL_BENCH_PACK",
     "get_builtin_suite",
     "load_external_dataset_tasks",
+    "HermeticSandboxBridge",
+    "SANDBOX_POLICY_HOST_ALLOWED",
+    "SANDBOX_POLICY_PREFER_ISOLATED",
+    "SANDBOX_POLICY_STRICT",
+    "SandboxIsolationRequiredError",
     "ContinuousEvalHarness",
     "ContinuousEvalStore",
     "EvalTaskOutcome",

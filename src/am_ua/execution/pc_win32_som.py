@@ -44,7 +44,10 @@ import time
 import unicodedata
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
-import numpy as np
+try:
+    import numpy as np  # type: ignore[import-not-found]
+except ImportError:
+    np = None  # type: ignore[assignment]
 try:
     from PIL import Image, ImageDraw, ImageFont
 except ImportError:  # optional desktop visual extra (`pillow`)

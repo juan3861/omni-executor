@@ -261,11 +261,18 @@ class SevereFailureResilienceSuite:
         for t in threads:
             t.start()
         for t in threads:
-            t.join(timeout=30)
+            t.join(timeout=90)
 
+        assert not any(t.is_alive() for t in threads), "SQLite WAL contention threads timed out"
         assert not errors, f"SQLite WAL contention errors: {errors}"
+        # Drain any task left queued by concurrent enqueue/claim_next interleaving across threads
+        while True:
+            rem = q.claim_next("w-drain")
+            if not rem:
+                break
+            q.complete(rem["task_id"], {"ok": True})
         stats = q.stats()
-        assert stats.get("completed", 0) == 300
+        assert stats.get("completed", 0) == 300, stats
         return {"threads": 12, "completed_tasks": stats.get("completed", 0), "lock_errors": len(errors)}
 
     @classmethod

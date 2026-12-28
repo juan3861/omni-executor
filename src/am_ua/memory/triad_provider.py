@@ -20,7 +20,13 @@ VENDOR_HERMES = ROOT / "vendor" / "hermes_agent"
 if VENDOR_HERMES.is_dir() and str(VENDOR_HERMES) not in sys.path:
     sys.path.insert(0, str(VENDOR_HERMES))
 
-from agent.memory_provider import MemoryProvider  # type: ignore[import-untyped]
+try:
+    from agent.memory_provider import MemoryProvider  # type: ignore[import-untyped]
+except ImportError:
+    class MemoryProvider:  # type: ignore[no-redef]
+        """Standalone zero-dependency base class when vendored hermes_agent is absent."""
+
+        name: str = "triad"
 
 from .core_blocks import CoreMemoryBlockStore
 from .hybrid_vector_index import HybridVectorIndex
