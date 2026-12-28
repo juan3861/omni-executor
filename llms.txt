@@ -3,8 +3,8 @@
 > Autonomous software engineering harness with a durable SQLite-WAL execution engine, executable verification oracle (`--verify`), pipe-aware fail-closed command gating, hierarchical multi-wave team orchestrator (`solo_specialist` -> `dev_squad` -> `executive_enterprise_fleet`), self-healing CDP browser engine, closed-loop Windows desktop RPA, AST-sealed adaptive Python skills, and native MCP / A2A v0.3 / AG-UI protocol support.
 
 ## Canonical Documentation
-- [README.md](README.md): Complete user & developer guide covering installation, 34 CLI subcommands, 50 workspace tools, 220 deterministic zero-token rails, 2,600+ SHA-256 verified skills & slash commands, 10 engineering personas, MCP/ACP/A2A/AG-UI integrations, live OpenTelemetry OTLP tracing, 15 SAST rules, playbooks, benchmarks, and caveats.
-- [CHANGELOG.md](CHANGELOG.md): Keep-a-Changelog release history (v15.1.0 through v16.0.0).
+- [README.md](README.md): Complete user & developer guide covering installation, 35 CLI subcommands, 50 workspace tools, 220 deterministic zero-token rails, 2,600+ SHA-256 verified skills & slash commands, 10 engineering personas, MCP/ACP/A2A/AG-UI integrations, live OpenTelemetry OTLP tracing, Infinite Agent Engine, 15 SAST rules, playbooks, benchmarks, and caveats.
+- [CHANGELOG.md](CHANGELOG.md): Keep-a-Changelog release history (v15.1.0 through v16.1.0).
 - [docs/ENGINEERING_AND_MATH_MANUAL.md](docs/ENGINEERING_AND_MATH_MANUAL.md): Exact mathematical formulations (durable effect fencing, Brier autonomy tiers, PageRank code centrality, RAM worker scaling, Casimir storage pressure, UCB1 evolution, pipe-aware command classification, and two-stage tool probability selection).
 - [CONTRIBUTING.md](CONTRIBUTING.md): Setup, automated verification gate, constitutional seal boundaries, and extension points.
 - [SECURITY.md](SECURITY.md): Defense-in-depth security architecture, secret/SAST rules, symlink protection, and reporting policy.
@@ -19,7 +19,8 @@
 - A2A v0.3 & Channel Gateway: `SubAgentSessionBus.handle_a2a_rpc` / `ingest_channel_event` (`src/am_ua/execution/subagent_bus.py`)
 - Live AG-UI SSE Stream: `--agui-port <port>` (`src/am_ua/cognition/agui_protocol.py`)
 
-## CLI Subcommands (34)
+## CLI Subcommands (35)
+- `infinite create|list|record|bet|cycle|wake|report|pause|resume`: Infinite Agent Engine (hierarchical metric goals + guardrails, Fast-Path outcome ledger, A/B Bet Ledger with `PROMOTED`/`DOUBLE_DOWN`/`KILLED` verdicts, Two-Speed Slow-Path Meta-Supervisor, and self-scheduled `AdaptiveWakePolicy`) (v16.1.0).
 - `telemetry status|export [--trace-dir DIR] [--limit N]`: Inspect OpenTelemetry OTLP spans (`p50`/`p95` latencies, trace/error counts) or emit/flush W3C OTLP/HTTP JSON (`resourceSpans`) payloads (v16.0.0).
 - `completion bash|zsh|fish|pwsh`: Emit static native shell completion scripts for `omni` and `omni-executor`.
 - `docs [--topic overview|exit-codes|playbooks|batch|context] [--llm]`: Offline agent-first reference cards & semantic exit code matrix (`0..9`).
@@ -72,4 +73,5 @@
 - `cognition/stage_router.py`: `ComplexityQueryAnalyzer`, `StageSkillHandbook` (SkillOrchestra per-stage routing `locate`/`reason`/`verify`), and `LearnedRouterPolicy` (`min_samples` trace-driven routing).
 - `evolution/spec_search_ace.py`: `SpecSearchOrchestrator` (`Diagnose -> RiskTier -> Checkpoint -> BenchmarkRegressionGate -> Rollback`) and native zero-dep `ACEContextPlaybook`.
 - `execution/record_replay.py` + `execution/playbook_compiler.py` + `execution/wasm_sandbox.py`: Temporal-style deterministic record-and-replay (`NonDeterminismDriftError`), `TurnZeroPlaybookRouter`, `TraceToPlaybookCompiler`, and zero-Docker `WasmSandboxRunner`.
+- `runtime/infinite_agent.py`: Self-scheduled dynamic wakeup (`AdaptiveWakePolicy`), SQLite-WAL `InfiniteMissionStore` (hierarchical metrics + guardrails, Fast-Path outcomes, A/B Bet Ledger), and `SupervisorOptimizerLoop` (Two-Speed Meta-Supervisor with `ConstitutionSealGuard` mutation fencing & OpenTelemetry spans).
 - `security/agent_shield.py` + `security/runtime_taint.py`: 15-rule static SAST scanner, `prove_policy_containment()`, runtime `RuntimeTaintTracker` (`PII`/`SECRET`/`EXTERNAL` + `SINK_POLICY`), `SSRFValidator`, and `MountAllowlistGuard`.

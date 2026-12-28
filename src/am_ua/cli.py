@@ -105,6 +105,97 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
+    if args.cmd == "infinite":
+        from am_ua.governance.seal_guard import ConstitutionSealGuard
+        from am_ua.runtime.infinite_agent import (
+            InfiniteMissionStore,
+            MetricHierarchy,
+            MetricSpec,
+            SupervisorOptimizerLoop,
+        )
+
+        ws_inf = Path(args.workspace).resolve()
+        db_path = Path(args.db).resolve() if args.db else (ws_inf / ".omni" / "infinite_missions.db")
+        store = InfiniteMissionStore(db_path)
+        sup = SupervisorOptimizerLoop(store, seal_guard=ConstitutionSealGuard(ROOT))
+
+        if args.action == "create":
+            raw_grs = json.loads(args.guardrails or "[]")
+            specs = tuple(MetricSpec.from_dict(g) for g in raw_grs)
+            hier = MetricHierarchy(
+                primary_metric=args.metric,
+                direction=args.direction,
+                target_value=args.target,
+                guardrails=specs,
+            )
+            mission = store.create_mission(
+                name=fix_mangled_string(args.name),
+                objective=fix_mangled_string(args.objective or args.name),
+                hierarchy=hier,
+                budget_usd_cap=args.budget_cap,
+                min_interval_s=args.min_interval,
+                max_interval_s=args.max_interval,
+            )
+            emit_cli_result({"ok": True, "mission": mission}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "list":
+            missions = store.list_missions()
+            emit_cli_result({"ok": True, "count": len(missions), "missions": missions}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "record":
+            if not args.id:
+                emit_cli_result({"ok": False, "error": "--id is required for 'infinite record'"}, compact_ndjson=True if ndjson_mode else None)
+                return 2
+            metrics_dict = json.loads(args.metrics or "{}")
+            rec = store.record_fast_path_outcome(
+                args.id,
+                variant_id=args.variant,
+                metrics=metrics_dict,
+                cost_usd=args.cost_usd,
+            )
+            emit_cli_result(rec, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "bet":
+            if not args.id:
+                emit_cli_result({"ok": False, "error": "--id is required for 'infinite bet'"}, compact_ndjson=True if ndjson_mode else None)
+                return 2
+            bet = store.propose_bet(
+                args.id,
+                hypothesis=fix_mangled_string(args.hypothesis or f"Test variant {args.variant}"),
+                variant_id=args.variant,
+                mutation_spec=json.loads(args.mutation or "{}"),
+                allocated_budget_usd=args.bet_budget,
+                min_samples=args.min_samples,
+                promote_threshold=args.promote_threshold,
+            )
+            emit_cli_result({"ok": True, "bet": bet}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "cycle":
+            out_cyc = sup.run_cycle(args.id) if args.id else sup.run_due_cycles()
+            emit_cli_result(out_cyc, compact_ndjson=True if ndjson_mode else None)
+            return 0 if out_cyc.get("ok") else 1
+        if args.action == "wake":
+            if not args.id:
+                emit_cli_result({"ok": False, "error": "--id is required for 'infinite wake'"}, compact_ndjson=True if ndjson_mode else None)
+                return 2
+            w_res = store.schedule_next_wake(args.id, delay_s=args.delay_s, reason=fix_mangled_string(args.reason))
+            emit_cli_result(w_res, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "report":
+            if not args.id:
+                emit_cli_result({"ok": False, "error": "--id is required for 'infinite report'"}, compact_ndjson=True if ndjson_mode else None)
+                return 2
+            rep = store.mission_report(args.id)
+            emit_cli_result(rep, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action in ("pause", "resume"):
+            if not args.id:
+                emit_cli_result({"ok": False, "error": f"--id is required for 'infinite {args.action}'"}, compact_ndjson=True if ndjson_mode else None)
+                return 2
+            updated = store.set_mission_status(args.id, "PAUSED" if args.action == "pause" else "ACTIVE")
+            emit_cli_result({"ok": True, "mission": updated}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+
     if args.cmd == "docs":
         exit_codes_doc = {e.name: int(e) for e in CLIExitCode}
         catalog_doc = [{"code": e.code, "exit_code": int(e.exit_code), "retryable": e.retryable, "message": e.message} for e in CLI_ERROR_CATALOG]

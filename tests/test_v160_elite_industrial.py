@@ -270,11 +270,13 @@ def test_v160_live_team_worker_wiring(tmp_path: Path) -> None:
 
 
 def test_v160_packaging_typing_and_governance_gates() -> None:
-    # 1. PEP 561 py.typed + canonical v16.0.0 version parity
+    # 1. PEP 561 py.typed + canonical v16.x version parity
     assert (ROOT / "src" / "am_ua" / "py.typed").is_file()
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "16.0.0"
-    assert am_ua.__version__ == "16.0.0"
+    ver_str = str(pyproject["project"]["version"])
+    ver_parts = tuple(int(x) for x in ver_str.split(".")[:2])
+    assert ver_parts >= (16, 0)
+    assert am_ua.__version__ == ver_str
     assert pyproject["project"]["dependencies"] == []
     assert "py.typed" in pyproject["tool"]["setuptools"]["package-data"]["am_ua"]
 

@@ -71,9 +71,17 @@ from .omh_wiring import (
     ExperimentalArbitrator,
     OMHMaestroBridge,
 )
+from .infinite_agent import (
+    AdaptiveWakePolicy,
+    InfiniteMissionStore,
+    MetricHierarchy,
+    MetricSpec,
+    SupervisorOptimizerLoop,
+)
 
 __all__ = [
     "AdaptiveTaskPoller",
+    "AdaptiveWakePolicy",
     "AlwaysOnGatewayService",
     "AmortizedContextCondenser",
     "BatchManifestRunner",
@@ -88,11 +96,15 @@ __all__ = [
     "DurableDaemonQueue",
     "DurableDaemonWorker",
     "HistoryRefError",
+    "InfiniteMissionStore",
     "InputDetectError",
+    "MetricHierarchy",
+    "MetricSpec",
     "OutboundIdempotencyLedger",
     "OutboxLedgerAdapter",
     "PollResult",
     "SevereFailureResilienceSuite",
+    "SupervisorOptimizerLoop",
     "TERMINAL_TASK_STATES",
     "TaskHistoryLedger",
     "TelegramOutboundAdapter",

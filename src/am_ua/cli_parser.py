@@ -1,6 +1,6 @@
 """Argument parser builder for OmniExecutor CLI (extracted from `cli.py` in v16.0.0).
 
-Defines all 34 CLI subcommands and their completion subaction map cleanly in one module.
+Defines all 35 CLI subcommands and their completion subaction map cleanly in one module.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ CLI_SUBACTION_MAP: Dict[str, List[str]] = {
     "schedule": ["add", "list", "pause", "resume", "tick"],
     "memory": ["list", "delete", "firewall-stats"],
     "telemetry": ["status", "export"],
+    "infinite": ["create", "list", "record", "bet", "cycle", "wake", "report", "pause", "resume"],
 }
 
 
@@ -293,6 +294,31 @@ def build_cli_parser(root: Path) -> Tuple[argparse.ArgumentParser, Any]:
     p_tel.add_argument("--trace-dir", default="", help="Directory containing JSONL trace spans (default: .omni/traces)")
     p_tel.add_argument("--workspace", default=str(root), help="Workspace directory")
     p_tel.add_argument("--limit", type=int, default=50, help="Max spans to inspect/export")
+
+    p_inf = sub.add_parser("infinite", help="Infinite Agent Engine: self-scheduled wakeup, Bet Ledger & Two-Speed Supervisor (v16.1)")
+    p_inf.add_argument("action", choices=["create", "list", "record", "bet", "cycle", "wake", "report", "pause", "resume"], help="Infinite agent action")
+    p_inf.add_argument("--db", default="", help="Optional custom SQLite DB path (default: <workspace>/.omni/infinite_missions.db)")
+    p_inf.add_argument("--workspace", default=str(root), help="Workspace directory")
+    p_inf.add_argument("--id", default="", help="Infinite mission ID")
+    p_inf.add_argument("--name", default="Infinite Optimization Mission", help="Mission name (for create)")
+    p_inf.add_argument("--objective", default="", help="Mission objective (for create)")
+    p_inf.add_argument("--metric", default="conversion_rate", help="Primary metric name (for create)")
+    p_inf.add_argument("--direction", default="maximize", choices=["maximize", "minimize"], help="Optimization direction")
+    p_inf.add_argument("--target", type=float, default=1.0, help="Target metric value (for create)")
+    p_inf.add_argument("--guardrails", default="[]", help="JSON list of {metric, op, threshold} guardrails (for create)")
+    p_inf.add_argument("--budget-cap", type=float, default=10.0, help="Hard USD budget cap (for create)")
+    p_inf.add_argument("--min-interval", type=float, default=60.0, help="Minimum wakeup interval seconds (for create)")
+    p_inf.add_argument("--max-interval", type=float, default=86400.0, help="Maximum wakeup interval seconds (for create)")
+    p_inf.add_argument("--variant", default="baseline", help="Variant ID (for record / bet)")
+    p_inf.add_argument("--metrics", default="{}", help="JSON dict of observed metrics (for record)")
+    p_inf.add_argument("--cost-usd", type=float, default=0.0, help="Observed USD cost (for record)")
+    p_inf.add_argument("--hypothesis", default="", help="Bet hypothesis statement (for bet)")
+    p_inf.add_argument("--min-samples", type=int, default=3, help="Minimum samples before bet verdict (for bet)")
+    p_inf.add_argument("--promote-threshold", type=float, default=0.05, help="Minimum relative lift to promote bet (for bet)")
+    p_inf.add_argument("--bet-budget", type=float, default=1.0, help="Allocated USD budget for bet (for bet)")
+    p_inf.add_argument("--mutation", default="{}", help="JSON strategy patch / mutation spec (for bet)")
+    p_inf.add_argument("--delay-s", type=float, default=300.0, help="Self-scheduled wakeup delay seconds (for wake)")
+    p_inf.add_argument("--reason", default="cli_self_scheduled", help="Wakeup reason (for wake)")
 
     return parser, sub
 

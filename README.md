@@ -5,9 +5,9 @@
 [![Tests](https://img.shields.io/badge/pytest-158%2B%20passed-2ea44f?style=flat-square)](tests/)
 [![SWE-bench Verified](https://img.shields.io/badge/SWE--bench%20Verified-9%2F12%20%2875%25%20%40%20%240.00%29-2ea44f?style=flat-square)](#benchmarks-and-honest-caveats)
 [![Benchmark](https://img.shields.io/badge/AM--Bench%20code-13%2F15%20%2B%202%2F2%20re--run-2ea44f?style=flat-square)](#benchmarks-and-honest-caveats)
-[![Deterministic Rails](https://img.shields.io/badge/deterministic%20rails-220%20zero--token-0969da?style=flat-square)](#complete-cli-reference-all-34-subcommands)
+[![Deterministic Rails](https://img.shields.io/badge/deterministic%20rails-220%20zero--token-0969da?style=flat-square)](#complete-cli-reference-all-35-subcommands)
 [![Static analysis](https://img.shields.io/badge/built--in%20SAST-grade%20A-0969da?style=flat-square)](SECURITY.md)
-[![Version](https://img.shields.io/badge/release-v16.0.0-0969da?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/release-v16.1.0-0969da?style=flat-square)](CHANGELOG.md)
 [![Protocols](https://img.shields.io/badge/protocols-MCP%20%7C%20A2A%20v0.3%20%7C%20AG--UI-8250df?style=flat-square)](#protocol-integrations)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square)](LICENSE)
@@ -20,7 +20,7 @@
 2. [Capability Overview](#capability-overview)
 3. [Architecture & Mission Lifecycle](#architecture--mission-lifecycle)
 4. [Quick Start & Environment Configuration](#quick-start--environment-configuration)
-5. [Complete CLI Reference (All 34 Subcommands)](#complete-cli-reference-all-34-subcommands)
+5. [Complete CLI Reference (All 35 Subcommands)](#complete-cli-reference-all-35-subcommands)
 6. [Complete Agent Tool Catalog (All 50 Workspace Tools)](#complete-agent-tool-catalog-all-50-workspace-tools)
 7. [Hierarchical Team Orchestration & Engineering Personas](#hierarchical-team-orchestration--engineering-personas)
 8. [Protocol Integrations (MCP, A2A v0.3, Multi-Channel Gateway & AG-UI SSE)](#protocol-integrations)
@@ -63,7 +63,7 @@ OmniExecutor Agent treats every one of those failure modes as a systems-engineer
 | **Skill Self-Extension & Trusted Catalog** | Runtime Python skill creation gated by AST + SHA-256 verification (**26 built-in deterministic Python skills**), CLI binary wrapping, and **`TrustedSkillCatalog`** (SQLite-WAL + FTS5 BM25 lazy progressive disclosure over **850+ bundled Official Tier-1** and **2,600+ local verified** `SKILL.md` skills & `/slash` commands filtered by `SkillTrustGate`) | `execution/adaptive_skills.py`, `execution/trusted_skill_hub.py`, `execution/mature_tools_pack.py` |
 | **Protocol Federation** | Built-in MCP server (`mcp-serve`) & persistent session-pooled client hub (`tools`, `resources`, `prompts`, auto-reconnect, per-server circuit breaker); A2A v0.3 JSON-RPC 2.0 router; burst-debounced multi-channel ingress gateway with Slack/Discord/Telegram/Webhook adapters & SQLite-WAL Dead-Letter Queue (`retry_dead_letters`); zero-dependency loopback AG-UI SSE streamer; [`llms.txt`](llms.txt) repository index | `execution/mcp_federation.py`, `runtime/always_on_gateway.py`, `execution/subagent_bus.py`, `cognition/agui_protocol.py` |
 | **Security, Blind Vault & Authority Boundary** | SHA-256 seal guard; 15-rule `shield` SAST scanner; **`GlobalSecretRedactor`** cross-organ outbound firewall (gateway, MCP, DLQ); **`BlindSecretVault`** (host-only DPAPI/PBKDF2 encrypted credentials filled via `browser_act(action="fill_secret")` with domain pinning so plaintext never enters LLM prompts); **`IntentAuthorityChecker`** separating trusted user/schedule intent from `TaintLabel.EXTERNAL` web/email inputs with `ApprovalRequestCard` gating; **`RuntimeTaintTracker`**, **`SSRFValidator`**, **`MountAllowlistGuard`**; pipe-aware 5-class command gate; symlink escape guard | `security/secret_redactor.py`, `security/blind_vault.py`, `security/intent_authority.py`, `governance/`, `security/runtime_taint.py`, `security/agent_shield.py`, `execution/hook_engine.py` |
-| **Poison-Proof Memory, Schedules & Workflow Drafts** | Portable 100% pure-Python Triad Memory wired into `AgentLoop` protected by **`MemoryProvenanceFirewall`** (blocks external prompt-injection poisoning) + **`ProceduralNoteStore`** + transparent CRUD; **`RecurringScheduleStore`** with `NaturalScheduleParser`, estimated monthly USD cost, wake-after-sleep catch-up, `$5` per-task check-in guard, & signed `TaskAuditReceipt`; **`ProactiveDraftEngine`** & **`WorkflowDraftManager`** (`Draft -> Sample-Test -> Publish Gate`, n8n MCP compatible); `SpecSearchOrchestrator` & `ACEContextPlaybook` | `memory/memory_firewall.py`, `memory/triad_provider.py`, `runtime/scheduler_receipts.py`, `execution/proactive_and_workflows.py`, `evolution/spec_search_ace.py`, `cognition/reasoning_bank.py`, `contracts/calibration.py` |
+| **Poison-Proof Memory, Schedules, Infinite Agent & Workflow Drafts** | Portable 100% pure-Python Triad Memory wired into `AgentLoop` protected by **`MemoryProvenanceFirewall`** (blocks external prompt-injection poisoning) + **`ProceduralNoteStore`** + transparent CRUD; **`InfiniteMissionStore`** & **`SupervisorOptimizerLoop`** (two-speed Fast-Path outcomes + Slow-Path Meta-Supervisor, `MetricHierarchy` + guardrails, A/B `AutonomousBetLedger` verdicts `PROMOTED`/`DOUBLE_DOWN`/`KILLED`, and self-scheduled `AdaptiveWakePolicy`); **`RecurringScheduleStore`** with `NaturalScheduleParser`, estimated monthly USD cost, wake-after-sleep catch-up, `$5` per-task check-in guard, & signed `TaskAuditReceipt`; **`ProactiveDraftEngine`** & **`WorkflowDraftManager`** (`Draft -> Sample-Test -> Publish Gate`, n8n MCP compatible); `SpecSearchOrchestrator` & `ACEContextPlaybook` | `runtime/infinite_agent.py`, `memory/memory_firewall.py`, `memory/triad_provider.py`, `runtime/scheduler_receipts.py`, `execution/proactive_and_workflows.py`, `evolution/spec_search_ace.py`, `cognition/reasoning_bank.py`, `contracts/calibration.py` |
 
 ---
 
@@ -196,14 +196,15 @@ pytest tests -q                # Full automated suite (105 unit & integration te
 
 ---
 
-## Complete CLI Reference (All 34 Subcommands)
+## Complete CLI Reference (All 35 Subcommands)
 
 Every capability is accessible through `.\omni-executor.cmd <command> [args]` (or `python -m am_ua.cli <command>`). Non-TTY `stdout` automatically switches to single-line NDJSON while diagnostic banners route to `stderr`, downstream pipes short-circuit on upstream failure JSON, and exit codes map deterministically (`0` OK, `1` fatal, `2` usage, `3` auth, `4` budget, `5` policy, `6` task failed, `7` network, `8` not found, `9` rate limit).
 
 | Command | Summary | Key Options & Arguments |
 | :--- | :--- | :--- |
-| **`doctor`** | Full readiness audit: single state owner, constitutional SHA-256 seal, topology compliance, native accelerators (`rg`/`ast-grep`/`basedpyright`/`ruff`/`docker`/`gh`), daemon & PR bridge readiness, OpenTelemetry tracing status, caller-agent attribution, walk-up `.omni/context.json`, and host headroom | `[--llm]` `[--workspace DIR]` (`exit 0` if healthy and topology valid) |
+| **`doctor`** | Full readiness audit: single state owner, constitutional SHA-256 seal, topology compliance, native accelerators (`rg`/`ast-grep`/`basedpyright`/`ruff`/`docker`/`gh`), daemon & PR bridge readiness, OpenTelemetry tracing status, Infinite Agent Engine readiness, caller-agent attribution, walk-up `.omni/context.json`, and host headroom | `[--llm]` `[--workspace DIR]` (`exit 0` if healthy and topology valid) |
 | **`telemetry`** | Inspect persisted OpenTelemetry OTLP spans (`p50`/`p95` latencies, error counts, trace counts) or emit/flush W3C OTLP/HTTP JSON (`resourceSpans`) payloads | `status\|export` `[--trace-dir DIR]` `[--workspace DIR]` `[--limit N]` |
+| **`infinite`** | Infinite Agent Engine: create metric-governed continuous missions, record Fast-Path outcomes, propose A/B bets, run Slow-Path Meta-Supervisor cycles with constitution-guarded promotion, and self-schedule dynamic wakeups | `create\|list\|record\|bet\|cycle\|wake\|report\|pause\|resume` `--id ID` `--metric NAME` `--guardrails JSON` `--variant V` `--metrics JSON` `--delay-s SEC` |
 | **`docs`** | Instant offline agent-first reference card covering semantic exit codes, playbooks, resumable batches, and context/history refs | `--topic overview\|exit-codes\|playbooks\|batch\|context` `--llm` |
 | **`completion`** | Emit native shell completion scripts covering all CLI subcommands and sub-actions | `bash\|zsh\|fish\|pwsh` |
 | **`history`** | Inspect append-only `.omni/history.jsonl` run ledger and resolve semantic references (`@last`, `@last:any`, `@N`, `@slug`) | `list\|resolve` `[ref]` `--workspace DIR` `--limit N` |

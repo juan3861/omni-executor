@@ -3,6 +3,15 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [16.1.0] - 2026-12-28
+
+### Added
+- **Infinite Agent Engine** (`src/am_ua/runtime/infinite_agent.py`):
+  - `AdaptiveWakePolicy`: Self-scheduled dynamic wakeup interval controller clamping next execution delays within `[min_interval_s, max_interval_s]` based on guardrail alerts, open bet maturation windows, strategist requests, and steady-state exponential backoff.
+  - `InfiniteMissionStore` (SQLite-WAL + `BEGIN IMMEDIATE`): Durable ledger for hierarchical mission metrics (`MetricHierarchy`, `MetricSpec`), secret-scrubbed Fast-Path outcomes (`record_fast_path_outcome`), and Autonomous Bets (`propose_bet`, `evaluate_bet` issuing `PROMOTED`, `DOUBLE_DOWN`, `KILLED`, or `EXTEND` verdicts).
+  - `SupervisorOptimizerLoop` (Two-Speed Architecture): Asynchronous Slow-Path Meta-Supervisor auditing Fast-Path outcomes, promoting verified strategy variants with `ConstitutionSealGuard` write-boundary protection, emitting live OpenTelemetry spans (`OmniTracer`), enforcing USD budget caps, and self-scheduling the next cycle.
+  - Wired into `OmniExecutorAgent` (`infinite_store`, `infinite_supervisor`, `doctor()` flags) and exposed via the new `omni infinite create|list|record|bet|cycle|wake|report|pause|resume` CLI subcommand (35 total CLI subcommands).
+
 ## [16.0.0] - 2026-12-19
 
 ### Added

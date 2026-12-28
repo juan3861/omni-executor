@@ -442,6 +442,14 @@ class AetherMindUniversalAgent:
         self.triggers = AutonomousTriggerScheduler(
             self.data_dir / "autonomous_triggers.db", homeostasis=self.homeostasis
         )
+        from am_ua.runtime.infinite_agent import InfiniteMissionStore, SupervisorOptimizerLoop
+
+        self.infinite_store = InfiniteMissionStore(self.data_dir / "infinite_missions.db")
+        self.infinite_supervisor = SupervisorOptimizerLoop(
+            self.infinite_store,
+            seal_guard=self.seal_guard,
+            homeostasis=self.homeostasis,
+        )
 
         # 6. Complete PC Automation & Adaptive Skill Forge (OSWorld/Robocorp/OmniParser/Voyager)
         self.pc_automation = PCAutomationEngine(
@@ -635,6 +643,8 @@ class AetherMindUniversalAgent:
                 "trusted_catalog_counts": self.skill_catalog.counts_fast(),
                 "otel_tracing_ready": True,
                 "otel_endpoint_configured": bool(str(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")).strip()),
+                "infinite_agent_ready": True,
+                "infinite_missions_active": len(self.infinite_store.list_missions(status="ACTIVE")),
             }
             sp["attributes"]["healthy"] = all(
                 [
