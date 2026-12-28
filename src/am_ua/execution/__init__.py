@@ -60,6 +60,7 @@ from .file_state_and_shadow import (
 from .agent_events import (
     AgentRuntimeEventBus,
     ExecutionBudgetWatchdog,
+    MissionSteeringChannel,
     OTLPLiveExporter,
 )
 from .otel_tracing import (
@@ -128,6 +129,7 @@ __all__ = [
     "ShadowGitCheckpointEngine",
     "AgentRuntimeEventBus",
     "ExecutionBudgetWatchdog",
+    "MissionSteeringChannel",
     "OTLPLiveExporter",
     "OmniSpan",
     "OmniTracer",

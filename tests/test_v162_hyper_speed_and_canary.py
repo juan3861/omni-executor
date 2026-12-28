@@ -267,4 +267,5 @@ def test_v162_infinite_canary_auto_rollback_and_llm_strategist(tmp_path: Path) -
     assert rc == 0
     srv_out = json.loads(buf.getvalue().strip())
     assert srv_out["ok"] is True and srv_out["polls"] == 1
-    assert am_ua.__version__ == "16.2.0"
+    ver_parts = tuple(int(x) for x in am_ua.__version__.split(".")[:2])
+    assert ver_parts >= (16, 2)

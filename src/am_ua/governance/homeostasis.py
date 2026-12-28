@@ -12,6 +12,7 @@ import ctypes
 import math
 import os
 import shutil
+import sys
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -107,7 +108,7 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 
 
 def _sample_windows_ram() -> Dict[str, int | float]:
-    if os.name != "nt":
+    if sys.platform != "win32":
         return {
             "memory_load_pct": 0.0,
             "avail_phys_bytes": 4 * 1024**3,

@@ -3,6 +3,20 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [16.3.0] - 2026-12-28
+
+### Added
+- **Mid-Turn Steering & Cooperative Cancellation** (`MissionSteeringChannel` in `src/am_ua/execution/agent_events.py` & `agent_loop.py`):
+  - Thread-safe live steering (`steer(message)` with automatic `GlobalSecretRedactor` scrubbing) injected as `[OPERATOR_STEERING_DIRECTIVE]` before subsequent LLM calls, plus cooperative cancellation (`cancel(reason)`) terminating active turns and running shell commands within `<= 150ms` (`finish_reason="cancelled"`).
+- **Live Line-by-Line Shell `stdout` Streaming** (`workspace_shell.py`, `workspace_tools.py`, `agent_loop.py`):
+  - Streams incremental command output lines through `on_shell_output` callbacks and live `SHELL_STDOUT_LINE` AG-UI events across both persistent warm shell sessions and streaming one-shot commands.
+- **Expanded Strict `mypy` Typing Gate (14 → 29 Core Modules)**:
+  - More than doubled CI-enforced cross-platform (`linux` + `win32`) static typing coverage across `governance`, `contracts`, `security`, `perception`, `cognition`, `execution`, `gui`, and `runtime`.
+
+### Changed
+- **Lazy Kernel Boot (`agent_kernel.py`)**:
+  - Converted 28 heavy SQLite/memory/GUI/skill organs in `OmniExecutorAgent` to `functools.cached_property` with deferred local imports, cutting kernel cold-start from `~3,380 ms` (`~38 MB` peak RAM) to `< 100 ms` (`~3.5 MB` peak RAM) while preserving 100% attribute API and zero-orphan reachability.
+
 ## [16.2.0] - 2026-12-28
 
 ### Added

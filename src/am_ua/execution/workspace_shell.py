@@ -17,8 +17,10 @@ import queue
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -114,6 +116,30 @@ def translate_windows_heredoc(cmd: str) -> str:
     return cmd
 
 
+def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
+    """Terminate `proc` and all its child processes cleanly across Windows and POSIX."""
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=3.0,
+                check=False,
+            )
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=2.0)
+    except Exception:
+        pass
+
+
 class PersistentShellSession:
     """Warm persistent PowerShell/bash worker eliminating cold shell startup latency (~1.5s -> ~0.15s).
 
@@ -146,6 +172,7 @@ class PersistentShellSession:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
+            start_new_session=(os.name != "nt"),
         )
         self._proc = proc
 
@@ -181,24 +208,26 @@ class PersistentShellSession:
                     p.stdin.close()
             except Exception:
                 pass
-            try:
-                p.kill()
-            except Exception:
-                pass
-            try:
-                p.wait(timeout=2.0)
-            except Exception:
-                pass
+            _kill_process_tree(p)
 
     def close(self) -> None:
         with self._lock:
             self._closed = True
             self._terminate_proc()
 
-    def run(self, cmd: str, *, timeout_s: float = 120.0) -> Tuple[int, str]:
+    def run(
+        self,
+        cmd: str,
+        *,
+        timeout_s: float = 120.0,
+        on_output_line: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Tuple[int, str]:
         with self._lock:
             if self._closed:
                 raise RuntimeError("PersistentShellSession is closed")
+            if cancel_event is not None and cancel_event.is_set():
+                return 130, "[CANCELLED_BY_OPERATOR]"
             proc = self._ensure_started()
             assert proc.stdin is not None
             tok = secrets.token_hex(8)
@@ -232,12 +261,15 @@ class PersistentShellSession:
             lines: List[str] = []
             deadline = time.perf_counter() + float(timeout_s)
             while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    self._terminate_proc()
+                    return 130, "".join(lines) + "\n[CANCELLED_BY_OPERATOR]"
                 remaining = deadline - time.perf_counter()
                 if remaining <= 0:
                     self._terminate_proc()
                     return 124, f"TIMEOUT after {timeout_s}s\n" + "".join(lines)
                 try:
-                    line = self._queue.get(timeout=min(0.25, remaining))
+                    line = self._queue.get(timeout=min(0.15, remaining))
                 except queue.Empty:
                     if proc.poll() is not None:
                         self._terminate_proc()
@@ -249,7 +281,13 @@ class PersistentShellSession:
                 if marker_prefix in line:
                     idx = line.find(marker_prefix)
                     if idx > 0:
-                        lines.append(line[:idx])
+                        prefix_seg = line[:idx]
+                        lines.append(prefix_seg)
+                        if on_output_line is not None:
+                            try:
+                                on_output_line(prefix_seg)
+                            except Exception:
+                                pass
                     rc_str = line[idx + len(marker_prefix):].strip().split()[0]
                     try:
                         rc = int(rc_str)
@@ -257,6 +295,77 @@ class PersistentShellSession:
                         rc = 0
                     return rc, "".join(lines)
                 lines.append(line)
+                if on_output_line is not None:
+                    try:
+                        on_output_line(line)
+                    except Exception:
+                        pass
+
+
+def _run_streaming_oneshot(
+    argv: List[str],
+    *,
+    cwd: Path,
+    timeout_s: float,
+    on_output_line: Optional[Callable[[str], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Tuple[int, str]:
+    if cancel_event is not None and cancel_event.is_set():
+        return 130, "[CANCELLED_BY_OPERATOR]"
+    proc = subprocess.Popen(
+        argv,
+        cwd=str(cwd),
+        env=scrubbed_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        start_new_session=(os.name != "nt"),
+    )
+    q: queue.Queue[Optional[str]] = queue.Queue()
+
+    def _pump() -> None:
+        assert proc.stdout is not None
+        try:
+            for ln in proc.stdout:
+                q.put(ln)
+        except Exception:
+            pass
+        finally:
+            q.put(None)
+
+    threading.Thread(target=_pump, daemon=True).start()
+    lines: List[str] = []
+    deadline = time.perf_counter() + float(timeout_s)
+    while True:
+        if cancel_event is not None and cancel_event.is_set():
+            _kill_process_tree(proc)
+            return 130, "".join(lines) + "\n[CANCELLED_BY_OPERATOR]"
+        rem = deadline - time.perf_counter()
+        if rem <= 0:
+            _kill_process_tree(proc)
+            return 124, f"TIMEOUT after {timeout_s}s\n" + "".join(lines)
+        try:
+            ln = q.get(timeout=min(0.15, rem))
+        except queue.Empty:
+            continue
+        if ln is None:
+            break
+        lines.append(ln)
+        if on_output_line is not None:
+            try:
+                on_output_line(ln)
+            except Exception:
+                pass
+    try:
+        rc = proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        rc = 124
+    return rc, "".join(lines)
 
 
 def run_shell_command(
@@ -265,6 +374,8 @@ def run_shell_command(
     *,
     default_timeout_s: float = 120.0,
     shell_session: Optional[PersistentShellSession] = None,
+    on_output_line: Optional[Callable[[str], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Execute a policy-checked command inside `ws` (host, hermetic microVM/sandbox, or docker)."""
     from am_ua.execution.openhands_organs import ShellSemanticPolicyRails
@@ -321,7 +432,20 @@ def run_shell_command(
     )
     t0 = time.perf_counter()
     if use_persistent and shell_session is not None:
-        code, out = shell_session.run(cmd, timeout_s=timeout)
+        code, out = shell_session.run(
+            cmd,
+            timeout_s=timeout,
+            on_output_line=on_output_line,
+            cancel_event=cancel_event,
+        )
+    elif on_output_line is not None or cancel_event is not None:
+        code, out = _run_streaming_oneshot(
+            argv,
+            cwd=ws,
+            timeout_s=timeout,
+            on_output_line=on_output_line,
+            cancel_event=cancel_event,
+        )
     else:
         try:
             proc = subprocess.run(

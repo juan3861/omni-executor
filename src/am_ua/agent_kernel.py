@@ -30,6 +30,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional
 
@@ -37,8 +38,6 @@ if TYPE_CHECKING:
     from am_ua.execution.agent_loop import AgentLoop
 
 from am_ua import PROJECT_ROOT
-from am_ua.cognition import ProactiveHierarchicalPlanner, URENeuroSymbolicBridge
-from am_ua.contracts.calibration import CalibrationLedger
 from am_ua.contracts.contracts import (
     CognitiveEnvelope,
     EpistemicTag,
@@ -49,48 +48,8 @@ from am_ua.contracts.contracts import (
     TrustLevel,
     VerificationReceipt,
 )
-from am_ua.evolution import AutoHarnessSynthesizer, ConstitutionalEvolver
-from am_ua.execution.adaptive_skills import AdaptiveSkillForge
-from am_ua.execution.best_of_n import BehaviorBestOfNEngine
-from am_ua.execution.codex_muscle import (
-    CodexSandboxMuscle,
-    SafeEditTransactionalJournal,
-    StaticVerificationGate,
-    WorktreeIsolationManager,
-)
-from am_ua.execution.durable_engine import (
-    DurableExecutionEngine,
-    EffectClass,
-    FairDispatchScheduler,
-    ToolContract,
-)
-from am_ua.execution.mcp_federation import AetherMindMCPServer, MCPFederationHub
-from am_ua.execution.modality_router import HybridModalityRouter
-from am_ua.execution.pc_automation import PCAutomationEngine
-from am_ua.execution.subagent_bus import SubAgentSessionBus
-from am_ua.governance.alpha_c13 import StatefulSelectionLedger
 from am_ua.governance.homeostasis import HomeostasisGovernor
 from am_ua.governance.seal_guard import ConstitutionSealGuard, compute_content_sha256
-from am_ua.gui import (
-    CDPIndexedBrowser,
-    DocumentMultimodalOrgan,
-    OlhoDeDeusOSINT,
-    VerifiedBrowserAdapter,
-)
-from am_ua.memory import TriadMemoryProvider
-from am_ua.perception import (
-    InterRepoTopologyGate,
-    PolyglotRepoMapper,
-    SiliconProjectRadar,
-)
-from am_ua.routing import UniversalCognitiveRouter
-from am_ua.runtime import (
-    ExperimentalArbitrator,
-    OMHMaestroBridge,
-    SymbolicPreLLMBypass,
-    SynapseContextBracketEngine,
-)
-from am_ua.security.dpapi_envelope import AuthenticatedEnvelopeManager
 
 
 class SplitBrainStateError(PermissionError):
@@ -398,94 +357,248 @@ class AetherMindUniversalAgent:
         self.data_dir = candidate_data
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
-        # 1. Governance & Safety
+        # Ultralight eager core (~5-15 ms cold boot); all heavy SQLite/ML/GUI organs boot lazily on first access.
         self.seal_guard = ConstitutionSealGuard(self.root)
         self.homeostasis = HomeostasisGovernor()
-        self.selection_ledger = StatefulSelectionLedger(self.data_dir / "alpha_c13_ledger.db")
-
-        # 2. Epistemic & Security Contracts
         self.framing_gate = ProblemFramingGate()
-        self.calibration = CalibrationLedger(self.data_dir / "calibration_ledger.db")
-        self.envelope_security = AuthenticatedEnvelopeManager(
+        self.telemetry = TelemetrySpanLedger(self.data_dir / "otel_spans.jsonl")
+
+    # ---- Lazy On-Demand Organs (cached_property preserves attribute semantics & overrides) ----
+    @cached_property
+    def selection_ledger(self) -> Any:
+        from am_ua.governance.alpha_c13 import StatefulSelectionLedger
+
+        return StatefulSelectionLedger(self.data_dir / "alpha_c13_ledger.db")
+
+    @cached_property
+    def calibration(self) -> Any:
+        from am_ua.contracts.calibration import CalibrationLedger
+
+        return CalibrationLedger(self.data_dir / "calibration_ledger.db")
+
+    @cached_property
+    def envelope_security(self) -> Any:
+        from am_ua.security.dpapi_envelope import AuthenticatedEnvelopeManager
+
+        return AuthenticatedEnvelopeManager(
             key_file=self.data_dir / "dpapi_master_key.bin",
             nonce_db_path=self.data_dir / "dpapi_replay.db",
         )
 
-        # 3. Single Sovereign State & Execution Engine (Zero Split-Brain!)
-        self.durable_engine = DurableExecutionEngine(self.data_dir / "durable_state.db")
-        self.scheduler = FairDispatchScheduler()
-        self.static_gate = StaticVerificationGate()
-        self.codex_muscle = CodexSandboxMuscle(seal_guard=self.seal_guard)
-        self.worktree_manager = WorktreeIsolationManager()
+    @cached_property
+    def durable_engine(self) -> Any:
+        from am_ua.execution.durable_engine import DurableExecutionEngine
 
-        # 4. Triad Memory, Perception, Routing, Runtime, GUI/Docs, Neuro-Symbolic & Evolution
-        self.memory = TriadMemoryProvider(self.data_dir / "triad_memory")
-        self.memory.initialize("ua_kernel_primary")
-        self.radar = SiliconProjectRadar()
-        self.topology_gate = InterRepoTopologyGate()
-        self.router = UniversalCognitiveRouter(seal_guard=self.seal_guard)
-        self.omh_bridge = OMHMaestroBridge(omh_home=self.data_dir / "omh_home")
-        self.arbitrator = ExperimentalArbitrator()
-        self.browser = VerifiedBrowserAdapter()
-        self.osint = OlhoDeDeusOSINT()
-        self.documents = DocumentMultimodalOrgan()
-        self.ure = URENeuroSymbolicBridge() if callable(URENeuroSymbolicBridge) else None
-        self.evolver = ConstitutionalEvolver(
-            self.data_dir / "evolver_archive.db", seal_guard=self.seal_guard
-        )
-        self.autoharness = AutoHarnessSynthesizer()
+        eng = DurableExecutionEngine(self.data_dir / "durable_state.db")
+        self._register_builtin_kernel_tools(eng)
+        return eng
 
-        # 5. Observability, Context Brackets & Autonomous Triggers (Sonnet S4/S5 + JARVIS Átomo 20 + Apex Órgão 29)
-        self.telemetry = TelemetrySpanLedger(self.data_dir / "otel_spans.jsonl")
-        self.synapse = SynapseContextBracketEngine()
-        self.symbolic_bypass = SymbolicPreLLMBypass()
-        self.triggers = AutonomousTriggerScheduler(
+    @cached_property
+    def scheduler(self) -> Any:
+        from am_ua.execution.durable_engine import FairDispatchScheduler
+
+        return FairDispatchScheduler()
+
+    @cached_property
+    def static_gate(self) -> Any:
+        from am_ua.execution.codex_muscle import StaticVerificationGate
+
+        return StaticVerificationGate()
+
+    @cached_property
+    def codex_muscle(self) -> Any:
+        from am_ua.execution.codex_muscle import CodexSandboxMuscle
+
+        return CodexSandboxMuscle(seal_guard=self.seal_guard)
+
+    @cached_property
+    def worktree_manager(self) -> Any:
+        from am_ua.execution.codex_muscle import WorktreeIsolationManager
+
+        return WorktreeIsolationManager()
+
+    @cached_property
+    def memory(self) -> Any:
+        from am_ua.memory import TriadMemoryProvider
+
+        mem = TriadMemoryProvider(self.data_dir / "triad_memory")
+        mem.initialize("ua_kernel_primary")
+        return mem
+
+    @cached_property
+    def radar(self) -> Any:
+        from am_ua.perception import SiliconProjectRadar
+
+        return SiliconProjectRadar()
+
+    @cached_property
+    def topology_gate(self) -> Any:
+        from am_ua.perception import InterRepoTopologyGate
+
+        return InterRepoTopologyGate()
+
+    @cached_property
+    def router(self) -> Any:
+        from am_ua.routing import UniversalCognitiveRouter
+
+        return UniversalCognitiveRouter(seal_guard=self.seal_guard)
+
+    @cached_property
+    def omh_bridge(self) -> Any:
+        from am_ua.runtime import OMHMaestroBridge
+
+        return OMHMaestroBridge(omh_home=self.data_dir / "omh_home")
+
+    @cached_property
+    def arbitrator(self) -> Any:
+        from am_ua.runtime import ExperimentalArbitrator
+
+        return ExperimentalArbitrator()
+
+    @cached_property
+    def browser(self) -> Any:
+        from am_ua.gui import VerifiedBrowserAdapter
+
+        return VerifiedBrowserAdapter()
+
+    @cached_property
+    def osint(self) -> Any:
+        from am_ua.gui import OlhoDeDeusOSINT
+
+        return OlhoDeDeusOSINT()
+
+    @cached_property
+    def documents(self) -> Any:
+        from am_ua.gui import DocumentMultimodalOrgan
+
+        return DocumentMultimodalOrgan()
+
+    @cached_property
+    def ure(self) -> Any:
+        from am_ua.cognition import URENeuroSymbolicBridge
+
+        return URENeuroSymbolicBridge() if callable(URENeuroSymbolicBridge) else None
+
+    @cached_property
+    def evolver(self) -> Any:
+        from am_ua.evolution import ConstitutionalEvolver
+
+        return ConstitutionalEvolver(self.data_dir / "evolver_archive.db", seal_guard=self.seal_guard)
+
+    @cached_property
+    def autoharness(self) -> Any:
+        from am_ua.evolution import AutoHarnessSynthesizer
+
+        return AutoHarnessSynthesizer()
+
+    @cached_property
+    def synapse(self) -> Any:
+        from am_ua.runtime import SynapseContextBracketEngine
+
+        return SynapseContextBracketEngine()
+
+    @cached_property
+    def symbolic_bypass(self) -> Any:
+        from am_ua.runtime import SymbolicPreLLMBypass
+
+        return SymbolicPreLLMBypass()
+
+    @cached_property
+    def triggers(self) -> AutonomousTriggerScheduler:
+        return AutonomousTriggerScheduler(
             self.data_dir / "autonomous_triggers.db", homeostasis=self.homeostasis
         )
-        from am_ua.runtime.infinite_agent import InfiniteMissionStore, SupervisorOptimizerLoop
 
-        self.infinite_store = InfiniteMissionStore(self.data_dir / "infinite_missions.db")
-        self.infinite_supervisor = SupervisorOptimizerLoop(
+    @cached_property
+    def infinite_store(self) -> Any:
+        from am_ua.runtime.infinite_agent import InfiniteMissionStore
+
+        return InfiniteMissionStore(self.data_dir / "infinite_missions.db")
+
+    @cached_property
+    def infinite_supervisor(self) -> Any:
+        from am_ua.runtime.infinite_agent import SupervisorOptimizerLoop
+
+        return SupervisorOptimizerLoop(
             self.infinite_store,
             seal_guard=self.seal_guard,
             homeostasis=self.homeostasis,
         )
 
-        # 6. Complete PC Automation & Adaptive Skill Forge (OSWorld/Robocorp/OmniParser/Voyager)
-        self.pc_automation = PCAutomationEngine(
-            artifact_dir=self.data_dir / "pc_automation",
-        )
-        self.skill_forge = AdaptiveSkillForge(self.data_dir / "adaptive_skills")
-        from am_ua.execution.trusted_skill_hub import TrustedSkillCatalog, bootstrap_trusted_python_skills
+    @cached_property
+    def pc_automation(self) -> Any:
+        from am_ua.execution.pc_automation import PCAutomationEngine
 
-        bootstrap_trusted_python_skills(self.skill_forge)
-        self.skill_catalog = TrustedSkillCatalog(self.data_dir / "trusted_skills" / "trusted_catalog.db")
+        return PCAutomationEngine(artifact_dir=self.data_dir / "pc_automation")
 
-        # 7. Super-Union v3.4 Engineering Ceiling Organs (Agent-S S2/S3, bBoN, OpenClaw Bus, MCP Federation, CDP Browser)
-        self.hierarchical_planner = ProactiveHierarchicalPlanner(
-            storage_dir=self.data_dir / "hierarchical_plans"
-        )
-        self.modality_router = HybridModalityRouter(
+    @cached_property
+    def skill_forge(self) -> Any:
+        from am_ua.execution.adaptive_skills import AdaptiveSkillForge
+        from am_ua.execution.trusted_skill_hub import bootstrap_trusted_python_skills
+
+        sf = AdaptiveSkillForge(self.data_dir / "adaptive_skills")
+        bootstrap_trusted_python_skills(sf)
+        return sf
+
+    @cached_property
+    def skill_catalog(self) -> Any:
+        from am_ua.execution.trusted_skill_hub import TrustedSkillCatalog
+
+        return TrustedSkillCatalog(self.data_dir / "trusted_skills" / "trusted_catalog.db")
+
+    @cached_property
+    def hierarchical_planner(self) -> Any:
+        from am_ua.cognition import ProactiveHierarchicalPlanner
+
+        return ProactiveHierarchicalPlanner(storage_dir=self.data_dir / "hierarchical_plans")
+
+    @cached_property
+    def modality_router(self) -> Any:
+        from am_ua.execution.modality_router import HybridModalityRouter
+
+        return HybridModalityRouter(
             skill_forge=self.skill_forge,
             telemetry_path=self.data_dir / "modality_telemetry.json",
         )
-        self.bbon_engine = BehaviorBestOfNEngine(
-            scratch_root=self.data_dir / "bbon_sandboxes"
-        )
-        self.subagent_bus = SubAgentSessionBus(self.data_dir / "subagent_sessions.db")
-        self.mcp_hub = MCPFederationHub()
-        self.mcp_server = AetherMindMCPServer(
+
+    @cached_property
+    def bbon_engine(self) -> Any:
+        from am_ua.execution.best_of_n import BehaviorBestOfNEngine
+
+        return BehaviorBestOfNEngine(scratch_root=self.data_dir / "bbon_sandboxes")
+
+    @cached_property
+    def subagent_bus(self) -> Any:
+        from am_ua.execution.subagent_bus import SubAgentSessionBus
+
+        return SubAgentSessionBus(self.data_dir / "subagent_sessions.db")
+
+    @cached_property
+    def mcp_hub(self) -> Any:
+        from am_ua.execution.mcp_federation import MCPFederationHub
+
+        return MCPFederationHub()
+
+    @cached_property
+    def mcp_server(self) -> Any:
+        from am_ua.execution.mcp_federation import AetherMindMCPServer
+
+        return AetherMindMCPServer(
             pc_engine=self.pc_automation,
             skill_forge=self.skill_forge,
         )
-        self.cdp_browser = CDPIndexedBrowser(
-            artifact_dir=self.data_dir / "browser_indexed",
-        )
 
-        self._register_builtin_kernel_tools()
+    @cached_property
+    def cdp_browser(self) -> Any:
+        from am_ua.gui import CDPIndexedBrowser
 
-    def _register_builtin_kernel_tools(self) -> None:
-        self.durable_engine.register_tool(
+        return CDPIndexedBrowser(artifact_dir=self.data_dir / "browser_indexed")
+
+    def _register_builtin_kernel_tools(self, engine: Optional[Any] = None) -> None:
+        from am_ua.execution.durable_engine import EffectClass, ToolContract
+
+        target_engine = engine if engine is not None else self.durable_engine
+        target_engine.register_tool(
             ToolContract(
                 name="ucip_radar_scan",
                 effect_class=EffectClass.PURE_READ,
@@ -498,7 +611,7 @@ class AetherMindUniversalAgent:
                 ),
             )
         )
-        self.durable_engine.register_tool(
+        target_engine.register_tool(
             ToolContract(
                 name="ingest_document_tainted",
                 effect_class=EffectClass.PURE_READ,
@@ -506,7 +619,7 @@ class AetherMindUniversalAgent:
                 execute_fn=lambda args: self.documents.ingest_document(args["file_path"]),
             )
         )
-        self.durable_engine.register_tool(
+        target_engine.register_tool(
             ToolContract(
                 name="repomap_pagerank",
                 effect_class=EffectClass.PURE_READ,
@@ -517,7 +630,7 @@ class AetherMindUniversalAgent:
                 ),
             )
         )
-        self.durable_engine.register_tool(
+        target_engine.register_tool(
             ToolContract(
                 name="triad_memory_recall",
                 effect_class=EffectClass.PURE_READ,
@@ -528,7 +641,7 @@ class AetherMindUniversalAgent:
                 },
             )
         )
-        self.durable_engine.register_tool(
+        target_engine.register_tool(
             ToolContract(
                 name="constitutional_topology_audit",
                 effect_class=EffectClass.PURE_READ,
@@ -538,7 +651,7 @@ class AetherMindUniversalAgent:
                 ),
             )
         )
-        self.durable_engine.register_tool(
+        target_engine.register_tool(
             ToolContract(
                 name="symbolic_eval_bypass",
                 effect_class=EffectClass.PURE_READ,
@@ -546,7 +659,7 @@ class AetherMindUniversalAgent:
                 execute_fn=lambda args: self.symbolic_bypass.evaluate(args["expression"]),
             )
         )
-        self.durable_engine.register_tool(
+        target_engine.register_tool(
             ToolContract(
                 name="synapse_context_bracket",
                 effect_class=EffectClass.PURE_READ,
@@ -645,6 +758,7 @@ class AetherMindUniversalAgent:
                 "otel_endpoint_configured": bool(str(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")).strip()),
                 "infinite_agent_ready": True,
                 "infinite_missions_active": len(self.infinite_store.list_missions(status="ACTIVE")),
+                "lazy_kernel_boot": True,
             }
             sp["attributes"]["healthy"] = all(
                 [
@@ -800,7 +914,9 @@ class AetherMindUniversalAgent:
             def _make_browser(headless: bool = True) -> CDPIndexedBrowser:
                 return CDPIndexedBrowser(artifact_dir=self.data_dir / "browser_art", headless=headless)
 
-            def _make_repomap(ws_path: Path) -> PolyglotRepoMapper:
+            def _make_repomap(ws_path: Path) -> Any:
+                from am_ua.perception import PolyglotRepoMapper
+
                 return PolyglotRepoMapper(ws_path)
 
             def _make_knowledge(ws_path: Path) -> Any:
@@ -867,6 +983,8 @@ class AetherMindUniversalAgent:
         shared_llm = llm if llm is not None else self.agent_loop.llm
 
         def _worker(session_id: str, member_objective: str, _ws_hint: Path) -> Dict[str, Any]:
+            from am_ua.execution.durable_engine import DurableExecutionEngine
+
             ws_dir = target_ws if target_ws.is_dir() else Path(_ws_hint).resolve()
             safe_sid = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in str(session_id))[:48]
             loop = AgentLoop(
@@ -1076,7 +1194,9 @@ class AetherMindUniversalAgent:
             if sse_server:
                 sse_server.close()
 
-    def create_safe_editor(self, workspace_root: Path | str) -> SafeEditTransactionalJournal:
+    def create_safe_editor(self, workspace_root: Path | str) -> Any:
+        from am_ua.execution.codex_muscle import SafeEditTransactionalJournal
+
         return SafeEditTransactionalJournal(
             workspace_root,
             seal_guard=self.seal_guard,
@@ -1084,6 +1204,8 @@ class AetherMindUniversalAgent:
         )
 
     def map_repository(self, repo_root: Path | str, *, max_chars: int = 3500) -> Dict[str, Any]:
+        from am_ua.perception import PolyglotRepoMapper
+
         mapper = PolyglotRepoMapper(repo_root)
         ranked, text = mapper.build_ranked_map(max_chars=max_chars)
         return {

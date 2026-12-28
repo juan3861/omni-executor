@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 import urllib.request
 
 from am_ua.security.runtime_taint import SSRFValidator
+from am_ua.security.secret_redactor import DEFAULT_SECRET_REDACTOR
 
 
 class AgentRuntimeEventBus:
@@ -165,8 +166,81 @@ class OTLPLiveExporter:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "endpoint": target}
 
 
+class MissionSteeringChannel:
+    """Thread-safe mid-turn operator steering & cooperative cancellation channel for AgentLoop."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._cancel_event = threading.Event()
+        self._cancel_reason: str = ""
+        self._pending: List[Dict[str, Any]] = []
+        self._delivered_count: int = 0
+
+    @property
+    def cancel_event(self) -> threading.Event:
+        return self._cancel_event
+
+    @property
+    def cancel_reason(self) -> str:
+        with self._lock:
+            return self._cancel_reason
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set()
+
+    def steer(
+        self,
+        message: str,
+        *,
+        priority: str = "normal",
+        source: str = "operator",
+    ) -> Dict[str, Any]:
+        """Queue a live mid-turn instruction (secret-scrubbed) delivered before the next LLM step."""
+        clean_msg, _ = DEFAULT_SECRET_REDACTOR.redact_text(str(message or "").strip()[:2000])
+        if not clean_msg:
+            return {"ok": False, "error": "steering message must be non-empty"}
+        entry: Dict[str, Any] = {
+            "message": clean_msg,
+            "priority": str(priority or "normal").strip().lower(),
+            "source": str(source or "operator").strip(),
+            "ts": time.time(),
+        }
+        with self._lock:
+            self._pending.append(entry)
+            pending_n = len(self._pending)
+        return {"ok": True, "queued": True, "pending_count": pending_n}
+
+    def cancel(self, reason: str = "operator_cancelled") -> Dict[str, Any]:
+        """Request cooperative cancellation of active turns and running shell commands."""
+        clean_reason, _ = DEFAULT_SECRET_REDACTOR.redact_text(str(reason or "operator_cancelled").strip()[:300])
+        with self._lock:
+            if not self._cancel_reason:
+                self._cancel_reason = clean_reason
+            self._cancel_event.set()
+        return {"ok": True, "cancelled": True, "reason": self._cancel_reason}
+
+    def drain_messages(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            if not self._pending:
+                return []
+            items = list(self._pending)
+            self._pending.clear()
+            self._delivered_count += len(items)
+            return items
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "cancelled": self._cancel_event.is_set(),
+                "cancel_reason": self._cancel_reason,
+                "pending_count": len(self._pending),
+                "delivered_count": self._delivered_count,
+            }
+
+
 __all__ = [
     "AgentRuntimeEventBus",
     "ExecutionBudgetWatchdog",
+    "MissionSteeringChannel",
     "OTLPLiveExporter",
 ]

@@ -65,6 +65,8 @@ class WorkspaceTools:
         skill_catalog_store: Optional[Any] = None,
         strict_read_before_edit: bool = False,
         use_persistent_shell: bool = True,
+        on_shell_output: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> None:
         from am_ua.execution.file_state_and_shadow import FileStateLedger, ShadowGitCheckpointEngine
         from am_ua.execution.mature_tools_pack import BackgroundProcessManager
@@ -97,6 +99,8 @@ class WorkspaceTools:
         self._io_lock = threading.RLock()
         self._use_persistent_shell = bool(use_persistent_shell)
         self._shell_session: Optional[PersistentShellSession] = None
+        self._on_shell_output = on_shell_output
+        self._cancel_event = cancel_event
         self._snap_stat_cache: Dict[str, Tuple[int, int, str, Optional[str]]] = {}
         self.taint_tracker = RuntimeTaintTracker(enforce=enforce_taint)
         # Workspace itself must be a constitutionally writable location (project root or safe temp root).
@@ -390,6 +394,8 @@ class WorkspaceTools:
             args,
             default_timeout_s=self.cmd_timeout_s,
             shell_session=sess,
+            on_output_line=self._on_shell_output,
+            cancel_event=self._cancel_event,
         )
 
     # ---- PC Automation & Adaptive Skill Tools

@@ -140,6 +140,7 @@ class AgentRunResult:
     otel_trace_id: Optional[str] = None
     otel_spans_count: int = 0
     otel_summary: Optional[Dict[str, Any]] = None
+    steering_summary: Optional[Dict[str, Any]] = None
 
 
 from am_ua.execution.loop_policies import (
@@ -432,6 +433,8 @@ class AgentLoop:
         max_cost_usd: Optional[float] = None,
         max_consecutive_mistakes: int = 8,
         event_subscribers: Optional[Sequence[Callable[[Dict[str, Any]], None]]] = None,
+        steering: Optional[Any] = None,
+        on_shell_output: Optional[Callable[[str], None]] = None,
     ) -> AgentRunResult:
         from am_ua.cognition.stage_router import ComplexityQueryAnalyzer, StageSkillHandbook
         from am_ua.execution.agent_events import AgentRuntimeEventBus, ExecutionBudgetWatchdog
@@ -481,6 +484,21 @@ class AgentLoop:
                 "execution_mode": execution_mode,
             }
         ]
+        _shell_bus_ref: List[Any] = [None]
+
+        def _dispatch_shell_line(line: str) -> None:
+            if on_shell_output is not None:
+                try:
+                    on_shell_output(line)
+                except Exception:
+                    pass
+            b_cur = _shell_bus_ref[0]
+            if b_cur is not None:
+                try:
+                    b_cur.emit(AGUIEventType.CUSTOM, name="SHELL_STDOUT_LINE", line=line[:500])
+                except Exception:
+                    pass
+
         ws = WorkspaceTools(
             Path(workspace),
             self.seal_guard,
@@ -498,6 +516,8 @@ class AgentLoop:
             schedule_store=self.schedule_store,
             question_handler=self.question_handler,
             skill_catalog_store=self.skill_catalog_store,
+            on_shell_output=_dispatch_shell_line if (on_shell_output is not None or event_bus is not None) else None,
+            cancel_event=(steering.cancel_event if steering is not None and hasattr(steering, "cancel_event") else None),
         )
         self._active = ws
         if sync_todo_anchor:
@@ -640,6 +660,7 @@ class AgentLoop:
             max_turns=max_turns,
             verify_cmd=verify_cmd,
         )
+        _shell_bus_ref[0] = bus
 
         # v8.0 Dynamic MCP tool mounting + Native Tool Calling schema construction
         mcp_schemas, mcp_routing = (
@@ -824,6 +845,17 @@ class AgentLoop:
             return ok, prefix + compressed
 
         for turn in range(1, max_turns + 1):
+            if steering is not None:
+                if steering.is_cancelled():
+                    stop_reason = f"steered_cancel: {steering.cancel_reason or 'operator_cancelled'}"
+                    bus.emit(AGUIEventType.CUSTOM, name="OPERATOR_CANCELLED", reason=steering.cancel_reason, turn=turn)
+                    break
+                steered_msgs = steering.drain_messages()
+                if steered_msgs:
+                    joined = "\n".join(f"- [{m.get('priority', 'normal')}] {m.get('message', '')}" for m in steered_msgs)
+                    messages.append({"role": "user", "content": f"[OPERATOR_STEERING_DIRECTIVE]\n{joined}"})
+                    bus.emit(AGUIEventType.CUSTOM, name="OPERATOR_STEERING_APPLIED", count=len(steered_msgs), turn=turn)
+                    struct_logger.log("INFO", "mission.steered", turn=turn, count=len(steered_msgs))
             messages = self._safe_compact_messages(messages)
             rt_events.emit("turn-started", snapshot=watchdog.snapshot(), iteration=turn)
             has_edits_so_far = any(
@@ -1156,6 +1188,10 @@ class AgentLoop:
 
                 # ---- Sequential segment execution ----
                 for sub_idx, tool, args, native_cid in seg_items:
+                    if steering is not None and steering.is_cancelled():
+                        stop_reason = f"steered_cancel: {steering.cancel_reason or 'operator_cancelled'}"
+                        should_break_loop = True
+                        break
                     if tool == "finish":
                         if verify_cmd and turn < max_turns:
                             with otel_tracer.start_span("agent.verify", {"command": verify_cmd[:120], "phase": "pre_finish"}) as _ver_span:
@@ -1748,7 +1784,9 @@ class AgentLoop:
         receipt_body["digest_sha256"] = hashlib.sha256(
             json.dumps(receipt_body, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
-        if stop_reason.startswith("budget_exceeded") or stop_reason.startswith("budget"):
+        if stop_reason.startswith("steered_cancel"):
+            final_finish_reason = "cancelled"
+        elif stop_reason.startswith("budget_exceeded") or stop_reason.startswith("budget"):
             final_finish_reason = "budget_exceeded"
         elif stop_reason.startswith("mistake_limit"):
             final_finish_reason = "mistake_limit"
@@ -1800,6 +1838,7 @@ class AgentLoop:
             otel_trace_id=otel_tracer.trace_id,
             otel_spans_count=int(otel_sum["span_count"]),
             otel_summary=otel_sum,
+            steering_summary=(steering.snapshot() if steering is not None else None),
         )
         rt_events.emit("run-finished", snapshot=watchdog.snapshot(), status=status, finish_reason=final_finish_reason)
         if self.trace_dir is not None:
