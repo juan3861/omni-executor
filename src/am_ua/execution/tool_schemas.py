@@ -568,6 +568,21 @@ TOOL_JSON_SCHEMAS: Dict[str, Dict[str, Any]] = {
         },
         required=("reason",),
     ),
+    "request_tools": _fn(
+        "request_tools",
+        "Dynamically mount additional built-in workspace tools (e.g. lsp_query, cpg_impact, git_ops, ast_grep_search, checkpoint, web_fetch, browser_observe, spawn_agent) into your active tool surface mid-run.",
+        {
+            "tools": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Exact built-in tool names to unlock.",
+            },
+            "query": {
+                "type": "string",
+                "description": "Optional capability keywords to search and unlock matching built-in tools.",
+            },
+        },
+    ),
     "finish": _fn(
         "finish",
         "Complete the mission after verification passes, reporting summary, confidence, and optional structured output.",
@@ -648,6 +663,93 @@ def discover_mcp_tool_schemas(
     return schemas, routing
 
 
+_PLAN_MUTATING_TOOLS: frozenset[str] = frozenset({
+    "write_file",
+    "replace_in_file",
+    "apply_patch",
+    "git_ops",
+    "run",
+    "process_manage",
+    "schedule_manage",
+    "pc_act",
+    "pc_window",
+    "browser_act",
+    "skill_forge",
+    "skill_run",
+    "restore_checkpoint",
+})
+
+
+def resolve_dynamic_tools(
+    *,
+    tools: Optional[Sequence[str]] = None,
+    query: str = "",
+    role: str = "general_engineer",
+    execution_mode: str = "act",
+    existing_names: Optional[Iterable[str]] = None,
+    max_add: int = 10,
+) -> Dict[str, Any]:
+    """Resolve and return native JSON tool schemas requested mid-run via `request_tools`."""
+    role_scope = ROLE_TOOL_SCOPES.get(role)
+    is_plan = execution_mode.strip().lower() == "plan"
+    already = set(existing_names or ())
+
+    candidates: List[str] = []
+    for t in (tools or ()):
+        name = str(t).strip()
+        if name and name not in candidates:
+            candidates.append(name)
+
+    q = (query or "").strip().lower()
+    if q:
+        q_tokens = [tok for tok in re.split(r"[^a-z0-9_]+", q) if len(tok) >= 2]
+        scored: List[Tuple[int, str]] = []
+        for tname, schema in TOOL_JSON_SCHEMAS.items():
+            if tname in ("finish", "handoff_agent", "request_human", "request_tools"):
+                continue
+            desc = str((schema.get("function") or {}).get("description") or "").lower()
+            hay = f"{tname.lower()} {desc}"
+            score = sum(3 if tok in tname.lower() else (1 if tok in hay else 0) for tok in q_tokens)
+            if score > 0:
+                scored.append((score, tname))
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        for _, tname in scored[:max_add]:
+            if tname not in candidates:
+                candidates.append(tname)
+
+    added_schemas: List[Dict[str, Any]] = []
+    added_names: List[str] = []
+    blocked: List[Dict[str, str]] = []
+    unknown: List[str] = []
+
+    for name in candidates:
+        if len(added_names) >= max_add:
+            break
+        if name not in TOOL_JSON_SCHEMAS:
+            unknown.append(name)
+            continue
+        if is_plan and name in _PLAN_MUTATING_TOOLS:
+            blocked.append({"tool": name, "reason": "disallowed_in_plan_mode"})
+            continue
+        if role_scope is not None and name not in role_scope:
+            blocked.append({"tool": name, "reason": f"outside_role_scope:{role}"})
+            continue
+        if name in already:
+            continue
+        already.add(name)
+        added_names.append(name)
+        added_schemas.append(TOOL_JSON_SCHEMAS[name])
+
+    return {
+        "ok": True,
+        "added_tools": added_names,
+        "schemas": added_schemas,
+        "blocked": blocked,
+        "unknown": unknown,
+        "available_catalog_count": len(TOOL_JSON_SCHEMAS),
+    }
+
+
 def build_native_tool_schemas(
     *,
     objective: str = "",
@@ -665,29 +767,25 @@ def build_native_tool_schemas(
         pool = list(ranked.get("selected_tools") or [])
         role_scope = ROLE_TOOL_SCOPES.get(role)
         # Ensure core workspace tools remain available whenever permitted by role
-        for core_t in ("list_dir", "read_file", "search", "replace_in_file", "write_file", "run", "deterministic_exec", "run_playbook"):
+        for core_t in (
+            "list_dir",
+            "glob_files",
+            "read_file",
+            "search",
+            "replace_in_file",
+            "apply_patch",
+            "write_file",
+            "run",
+            "deterministic_exec",
+            "run_playbook",
+        ):
             if core_t not in pool and (role_scope is None or core_t in role_scope):
                 pool.append(core_t)
 
     if execution_mode.strip().lower() == "plan":
-        mutating = {
-            "write_file",
-            "replace_in_file",
-            "apply_patch",
-            "git_ops",
-            "run",
-            "process_manage",
-            "schedule_manage",
-            "pc_act",
-            "pc_window",
-            "browser_act",
-            "skill_forge",
-            "skill_run",
-            "restore_checkpoint",
-        }
-        pool = [t for t in pool if t not in mutating]
+        pool = [t for t in pool if t not in _PLAN_MUTATING_TOOLS]
 
-    # Deduplicate preserving stable order, always include finish & handoff_agent
+    # Deduplicate preserving stable order, always include finish, handoff_agent & request_tools
     selected: List[str] = []
     seen: set[str] = set()
     for t in pool:
@@ -696,7 +794,7 @@ def build_native_tool_schemas(
             seen.add(t)
         if len(selected) >= max_builtin_tools:
             break
-    for ctrl in ("finish", "handoff_agent"):
+    for ctrl in ("finish", "handoff_agent", "request_tools"):
         if ctrl in TOOL_JSON_SCHEMAS and ctrl not in seen:
             selected.append(ctrl)
             seen.add(ctrl)

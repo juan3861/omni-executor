@@ -112,12 +112,23 @@ def main(argv: list[str] | None = None) -> int:
             MetricHierarchy,
             MetricSpec,
             SupervisorOptimizerLoop,
+            build_llm_strategist,
         )
 
         ws_inf = Path(args.workspace).resolve()
         db_path = Path(args.db).resolve() if args.db else (ws_inf / ".omni" / "infinite_missions.db")
         store = InfiniteMissionStore(db_path)
         sup = SupervisorOptimizerLoop(store, seal_guard=ConstitutionSealGuard(ROOT))
+
+        def _maybe_strategist() -> Any:
+            if not getattr(args, "llm", False):
+                return None
+            from am_ua.cognition.llm_client import LLMClient
+
+            return build_llm_strategist(
+                LLMClient(),
+                prefer_provider=(args.provider or None),
+            )
 
         if args.action == "create":
             raw_grs = json.loads(args.guardrails or "[]")
@@ -171,9 +182,19 @@ def main(argv: list[str] | None = None) -> int:
             emit_cli_result({"ok": True, "bet": bet}, compact_ndjson=True if ndjson_mode else None)
             return 0
         if args.action == "cycle":
-            out_cyc = sup.run_cycle(args.id) if args.id else sup.run_due_cycles()
+            strat_fn = _maybe_strategist()
+            out_cyc = sup.run_cycle(args.id, strategist_fn=strat_fn) if args.id else sup.run_due_cycles(strategist_fn=strat_fn)
             emit_cli_result(out_cyc, compact_ndjson=True if ndjson_mode else None)
             return 0 if out_cyc.get("ok") else 1
+        if args.action == "serve":
+            strat_fn = _maybe_strategist()
+            out_srv = sup.serve(
+                poll_interval_s=args.poll_interval,
+                max_cycles=args.max_cycles,
+                strategist_fn=strat_fn,
+            )
+            emit_cli_result(out_srv, compact_ndjson=True if ndjson_mode else None)
+            return 0 if out_srv.get("ok") else 1
         if args.action == "wake":
             if not args.id:
                 emit_cli_result({"ok": False, "error": "--id is required for 'infinite wake'"}, compact_ndjson=True if ndjson_mode else None)

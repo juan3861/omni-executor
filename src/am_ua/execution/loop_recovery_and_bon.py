@@ -431,11 +431,36 @@ def compute_unified_diff(
     before: Dict[str, Tuple[str, Optional[str]]],
     after: Dict[str, Tuple[str, Optional[str]]],
     changed: List[str],
+    *,
+    workspace: Optional[Path] = None,
 ) -> str:
+    import subprocess
+
+    def _resolve_text(entry: Optional[Tuple[str, Optional[str]]], rel: str) -> Optional[str]:
+        if entry is None:
+            return ""
+        digest, txt = entry
+        if txt is not None:
+            return txt
+        if workspace is not None and digest.startswith("git:"):
+            try:
+                p = subprocess.run(
+                    ["git", "show", f"HEAD:{rel}"],
+                    cwd=str(workspace),
+                    capture_output=True,
+                    timeout=5.0,
+                    check=False,
+                )
+                if p.returncode == 0:
+                    return p.stdout.decode("utf-8")
+            except Exception:
+                return None
+        return None
+
     chunks: List[str] = []
     for rel in changed[:40]:
-        a = (before.get(rel) or ("", ""))[1]
-        b = (after.get(rel) or ("", ""))[1]
+        a = _resolve_text(before.get(rel), rel)
+        b = _resolve_text(after.get(rel), rel)
         if a is None or b is None:
             chunks.append(f"--- {rel} (binary changed)")
             continue

@@ -13,15 +13,18 @@ import ipaddress
 import json
 import math
 import os
+import queue
 import re
+import secrets
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from am_ua.execution.loop_prompts_and_scopes import (
     DANGEROUS_CMD_RE,
@@ -111,11 +114,157 @@ def translate_windows_heredoc(cmd: str) -> str:
     return cmd
 
 
+class PersistentShellSession:
+    """Warm persistent PowerShell/bash worker eliminating cold shell startup latency (~1.5s -> ~0.15s).
+
+    Thread-safe with strict timeout enforcement (kills & respawns on timeout or broken pipe).
+    """
+
+    def __init__(self, cwd: Path) -> None:
+        self.cwd = cwd.resolve()
+        self._lock = threading.RLock()
+        self._proc: Optional[subprocess.Popen[str]] = None
+        self._queue: queue.Queue[Optional[str]] = queue.Queue()
+        self._reader: Optional[threading.Thread] = None
+        self._closed = False
+
+    def _start(self) -> None:
+        self._terminate_proc()
+        self._queue = queue.Queue()
+        if os.name == "nt":
+            argv = ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-NoExit", "-Command", "-"]
+        else:
+            argv = ["bash", "--norc", "--noprofile", "-s"]
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(self.cwd),
+            env=scrubbed_env(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        self._proc = proc
+
+        def _pump(p: subprocess.Popen[str], q: queue.Queue[Optional[str]]) -> None:
+            assert p.stdout is not None
+            try:
+                for line in p.stdout:
+                    q.put(line)
+            except Exception:
+                pass
+            finally:
+                q.put(None)
+
+        t = threading.Thread(target=_pump, args=(proc, self._queue), daemon=True)
+        t.start()
+        self._reader = t
+        if os.name == "nt" and proc.stdin is not None:
+            proc.stdin.write("$ErrorActionPreference = 'Continue'\n$ProgressPreference = 'SilentlyContinue'\n")
+            proc.stdin.flush()
+
+    def _ensure_started(self) -> subprocess.Popen[str]:
+        if self._proc is None or self._proc.poll() is not None or self._proc.stdin is None:
+            self._start()
+        assert self._proc is not None and self._proc.stdin is not None
+        return self._proc
+
+    def _terminate_proc(self) -> None:
+        p = self._proc
+        self._proc = None
+        if p is not None:
+            try:
+                if p.stdin:
+                    p.stdin.close()
+            except Exception:
+                pass
+            try:
+                p.kill()
+            except Exception:
+                pass
+            try:
+                p.wait(timeout=2.0)
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._terminate_proc()
+
+    def run(self, cmd: str, *, timeout_s: float = 120.0) -> Tuple[int, str]:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("PersistentShellSession is closed")
+            proc = self._ensure_started()
+            assert proc.stdin is not None
+            tok = secrets.token_hex(8)
+            marker_prefix = f"__OMNI_SH_DONE_{tok}:"
+            if os.name == "nt":
+                wrapped = (
+                    "$LASTEXITCODE = 0\n"
+                    f"Set-Location -LiteralPath '{str(self.cwd).replace(chr(39), chr(39)*2)}'\n"
+                    f"{cmd}\n"
+                    "$__omni_ok = $?\n"
+                    "$__omni_rc = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } elseif ($__omni_ok) { 0 } else { 1 }\n"
+                    f"Write-Output ('{marker_prefix}' + $__omni_rc)\n"
+                )
+            else:
+                wrapped = (
+                    f"cd '{str(self.cwd).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'\n"
+                    f"{cmd}\n"
+                    "__omni_rc=$?\n"
+                    f"printf '{marker_prefix}%s\\n' \"$__omni_rc\"\n"
+                )
+            try:
+                proc.stdin.write(wrapped)
+                proc.stdin.flush()
+            except OSError:
+                self._start()
+                proc = self._ensure_started()
+                assert proc.stdin is not None
+                proc.stdin.write(wrapped)
+                proc.stdin.flush()
+
+            lines: List[str] = []
+            deadline = time.perf_counter() + float(timeout_s)
+            while True:
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    self._terminate_proc()
+                    return 124, f"TIMEOUT after {timeout_s}s\n" + "".join(lines)
+                try:
+                    line = self._queue.get(timeout=min(0.25, remaining))
+                except queue.Empty:
+                    if proc.poll() is not None:
+                        self._terminate_proc()
+                        return 1, "".join(lines)
+                    continue
+                if line is None:
+                    self._terminate_proc()
+                    return 1, "".join(lines)
+                if marker_prefix in line:
+                    idx = line.find(marker_prefix)
+                    if idx > 0:
+                        lines.append(line[:idx])
+                    rc_str = line[idx + len(marker_prefix):].strip().split()[0]
+                    try:
+                        rc = int(rc_str)
+                    except ValueError:
+                        rc = 0
+                    return rc, "".join(lines)
+                lines.append(line)
+
+
 def run_shell_command(
     ws: Path,
     args: Dict[str, Any],
     *,
     default_timeout_s: float = 120.0,
+    shell_session: Optional[PersistentShellSession] = None,
 ) -> Dict[str, Any]:
     """Execute a policy-checked command inside `ws` (host, hermetic microVM/sandbox, or docker)."""
     from am_ua.execution.openhands_organs import ShellSemanticPolicyRails
@@ -164,30 +313,41 @@ def run_shell_command(
         argv = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", cmd]
     else:
         argv = ["bash", "-lc", cmd]
+    use_persistent = (
+        shell_session is not None
+        and bool(args.get("persistent", True))
+        and "\n" not in cmd
+        and not re.search(r"(?<![.\w])exit(?:\s|$|;)", cmd, re.IGNORECASE)
+    )
     t0 = time.perf_counter()
-    try:
-        proc = subprocess.run(
-            argv,
-            cwd=str(ws),
-            env=scrubbed_env(),
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-        code = proc.returncode
-        out = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
-    except subprocess.TimeoutExpired as exc:
-        code = 124
-        raw_out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        out = f"TIMEOUT after {timeout}s\n{raw_out}"
+    if use_persistent and shell_session is not None:
+        code, out = shell_session.run(cmd, timeout_s=timeout)
+    else:
+        try:
+            proc = subprocess.run(
+                argv,
+                cwd=str(ws),
+                env=scrubbed_env(),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+            code = proc.returncode
+            out = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+        except subprocess.TimeoutExpired as exc:
+            code = 124
+            raw_out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+            out = f"TIMEOUT after {timeout}s\n{raw_out}"
     res: Dict[str, Any] = {
         "exit_code": code,
         "output": clip(str(out)),
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
+    if use_persistent:
+        res["persistent_shell"] = True
     if sandbox_note:
         res["sandbox_note"] = sandbox_note
     return res
@@ -376,6 +536,7 @@ def eval_code_sandbox(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 __all__ = [
+    "PersistentShellSession",
     "eval_code_sandbox",
     "fetch_web_url",
     "run_post_edit_diagnostics",

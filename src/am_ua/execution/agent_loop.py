@@ -47,7 +47,11 @@ from am_ua.execution.otel_tracing import OmniTracer, StructuredJsonLogger
 from am_ua.execution.output_compressor import ToolOutputCompressor
 from am_ua.execution.pc_automation import PCAutomationEngine
 from am_ua.execution.subagent_bus import SubAgentSessionBus
-from am_ua.execution.tool_schemas import build_native_tool_schemas, discover_mcp_tool_schemas
+from am_ua.execution.tool_schemas import (
+    build_native_tool_schemas,
+    discover_mcp_tool_schemas,
+    resolve_dynamic_tools,
+)
 from am_ua.execution.workspace_tools import WorkspaceTools
 from am_ua.governance.homeostasis import HomeostasisGovernor, ResourceExhaustedError
 from am_ua.governance.seal_guard import ConstitutionSealGuard, ConstitutionalViolationError
@@ -1091,20 +1095,27 @@ class AgentLoop:
                     runnable = [j for j in prepared_jobs if j["obs"] is None and j["step_id"] is not None]
                     if runnable:
                         def _exec_read_job(j: Dict[str, Any], _turn: int = turn) -> Tuple[bool, Any]:
-                            try:
-                                cp = self.engine.execute_step(
-                                    run_id=mission_id,
-                                    step_id=j["step_id"],
-                                    step_index=_turn * 10 + j["sub_idx"],
-                                    tool_name=f"ws.{j['tool']}",
-                                    args=j["call_args"],
-                                    state={"mission_id": mission_id},
-                                    lease_epoch=epoch,
-                                    envelope=envelope,
-                                )
-                                return True, cp["output"]
-                            except Exception as exc:
-                                return False, {"error": f"{type(exc).__name__}: {str(exc)[:500]}"}
+                            with otel_tracer.start_span(
+                                f"agent.tool.{j['tool']}",
+                                {"turn": _turn, "tool": j["tool"], "step_id": j["step_id"], "parallel": True},
+                            ) as _par_span:
+                                try:
+                                    cp = self.engine.execute_step(
+                                        run_id=mission_id,
+                                        step_id=j["step_id"],
+                                        step_index=_turn * 10 + j["sub_idx"],
+                                        tool_name=f"ws.{j['tool']}",
+                                        args=j["call_args"],
+                                        state={"mission_id": mission_id},
+                                        lease_epoch=epoch,
+                                        envelope=envelope,
+                                    )
+                                    out_val = cp["output"]
+                                    _par_span.set_attribute("ok", not (isinstance(out_val, dict) and out_val.get("ok") is False))
+                                    return True, out_val
+                                except Exception as exc:
+                                    _par_span.set_attribute("ok", False)
+                                    return False, {"error": f"{type(exc).__name__}: {str(exc)[:500]}"}
 
                         max_w = min(max(1, int(parallel_read_workers)), len(runnable))
                         with ThreadPoolExecutor(max_workers=max_w) as pool:
@@ -1257,6 +1268,39 @@ class AgentLoop:
                         if ok:
                             turn_progress = True
                         tool_log.append({"turn": turn, "tool": tool, "args": args, "ok": ok})
+                        chunk = clip(json.dumps(obs, ensure_ascii=False, default=str))
+                        turn_obs_chunks.append(chunk)
+                        if native_cid:
+                            native_tool_results[native_cid] = (tool, chunk)
+                        continue
+
+                    # --- Dynamic Tool Discovery (`request_tools`) ---
+                    if tool == "request_tools":
+                        req_list = args.get("tools") if isinstance(args.get("tools"), list) else []
+                        req_query = str(args.get("query") or "").strip()
+                        existing_native = [
+                            str((s.get("function") or {}).get("name") or "")
+                            for s in (native_tools or [])
+                        ]
+                        dyn = resolve_dynamic_tools(
+                            tools=[str(x) for x in req_list],
+                            query=req_query,
+                            role=active_role,
+                            execution_mode=execution_mode,
+                            existing_names=existing_native,
+                        )
+                        if dyn["schemas"]:
+                            native_tools = list(native_tools or []) + list(dyn["schemas"])
+                        obs = {
+                            "ok": True,
+                            "added_tools": dyn["added_tools"],
+                            "blocked": dyn["blocked"],
+                            "unknown": dyn["unknown"],
+                            "active_tools_count": len(native_tools or []),
+                        }
+                        turn_tools_executed += 1
+                        turn_progress = True
+                        tool_log.append({"turn": turn, "tool": tool, "args": args, "ok": True})
                         chunk = clip(json.dumps(obs, ensure_ascii=False, default=str))
                         turn_obs_chunks.append(chunk)
                         if native_cid:
@@ -1458,15 +1502,22 @@ class AgentLoop:
                                     if ok and tool in ("write_file", "replace_in_file") and call_args:
                                         edited_p = Path(str(call_args.get("path", "")))
                                         if edited_p.suffix.lower() == ".py" and edited_p.is_file():
-                                            from am_ua.execution.deterministic_offloader import DeterministicTaskOffloader
+                                            ped = obs.get("post_edit_diagnostics")
+                                            if isinstance(ped, dict) and "ruff" in (ped.get("backends") or []):
+                                                obs["auto_lint"] = {
+                                                    "ok": bool(ped.get("semantic_ok", True)),
+                                                    "backend": "ruff_reused",
+                                                }
+                                            else:
+                                                from am_ua.execution.deterministic_offloader import DeterministicTaskOffloader
 
-                                            fix_res = DeterministicTaskOffloader.code_autofix_and_lint(
-                                                ws.ws, target=str(edited_p), apply_fix=False
-                                            )
-                                            obs["auto_lint"] = {
-                                                "ok": fix_res.get("ok"),
-                                                "backend": fix_res.get("backend"),
-                                            }
+                                                fix_res = DeterministicTaskOffloader.code_autofix_and_lint(
+                                                    ws.ws, target=str(edited_p), apply_fix=False
+                                                )
+                                                obs["auto_lint"] = {
+                                                    "ok": fix_res.get("ok"),
+                                                    "backend": fix_res.get("backend"),
+                                                }
                                     post_notes = self.hook_engine.run_post(tool, call_args, obs, ws.ws)
                                     if post_notes:
                                         obs["hook_annotations"] = post_notes
@@ -1591,7 +1642,7 @@ class AgentLoop:
 
         after = ws.snapshot()
         changed = sorted(k for k in set(before) | set(after) if before.get(k, ("", None))[0] != after.get(k, ("", None))[0])
-        diff = self._diff(before, after, changed)
+        diff = self._diff(before, after, changed, workspace=ws.ws)
 
         judge = None
         if use_judge and stop_reason == "finish":

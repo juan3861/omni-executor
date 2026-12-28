@@ -77,6 +77,7 @@ from .infinite_agent import (
     MetricHierarchy,
     MetricSpec,
     SupervisorOptimizerLoop,
+    build_llm_strategist,
 )
 
 __all__ = [
@@ -122,6 +123,7 @@ __all__ = [
     "SynapseContextBracketEngine",
     "ExperimentalArbitrator",
     "OMHMaestroBridge",
+    "build_llm_strategist",
     "build_unified_plan_card",
     "classify_cli_inputs",
     "detect_caller_agent",

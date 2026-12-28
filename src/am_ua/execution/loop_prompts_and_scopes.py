@@ -75,7 +75,20 @@ DANGEROUS_CMD_RE = re.compile(
     r"\bgit\s+push\b|\bInvoke-WebRequest\b[^\n]*\|\s*iex|\biex\s*\()",
     re.IGNORECASE,
 )
-SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".mypy_cache"}
+SKIP_DIRS = {
+    ".git",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".hypothesis",
+    "htmlcov",
+    ".tox",
+    ".nox",
+}
 MAX_OBS_CHARS = 6000
 
 

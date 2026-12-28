@@ -27,7 +27,7 @@ CLI_SUBACTION_MAP: Dict[str, List[str]] = {
     "schedule": ["add", "list", "pause", "resume", "tick"],
     "memory": ["list", "delete", "firewall-stats"],
     "telemetry": ["status", "export"],
-    "infinite": ["create", "list", "record", "bet", "cycle", "wake", "report", "pause", "resume"],
+    "infinite": ["create", "list", "record", "bet", "cycle", "serve", "wake", "report", "pause", "resume"],
 }
 
 
@@ -295,8 +295,8 @@ def build_cli_parser(root: Path) -> Tuple[argparse.ArgumentParser, Any]:
     p_tel.add_argument("--workspace", default=str(root), help="Workspace directory")
     p_tel.add_argument("--limit", type=int, default=50, help="Max spans to inspect/export")
 
-    p_inf = sub.add_parser("infinite", help="Infinite Agent Engine: self-scheduled wakeup, Bet Ledger & Two-Speed Supervisor (v16.1)")
-    p_inf.add_argument("action", choices=["create", "list", "record", "bet", "cycle", "wake", "report", "pause", "resume"], help="Infinite agent action")
+    p_inf = sub.add_parser("infinite", help="Infinite Agent Engine: self-scheduled wakeup, Bet Ledger, Canary Rollback & Two-Speed Supervisor (v16.2)")
+    p_inf.add_argument("action", choices=["create", "list", "record", "bet", "cycle", "serve", "wake", "report", "pause", "resume"], help="Infinite agent action")
     p_inf.add_argument("--db", default="", help="Optional custom SQLite DB path (default: <workspace>/.omni/infinite_missions.db)")
     p_inf.add_argument("--workspace", default=str(root), help="Workspace directory")
     p_inf.add_argument("--id", default="", help="Infinite mission ID")
@@ -319,6 +319,10 @@ def build_cli_parser(root: Path) -> Tuple[argparse.ArgumentParser, Any]:
     p_inf.add_argument("--mutation", default="{}", help="JSON strategy patch / mutation spec (for bet)")
     p_inf.add_argument("--delay-s", type=float, default=300.0, help="Self-scheduled wakeup delay seconds (for wake)")
     p_inf.add_argument("--reason", default="cli_self_scheduled", help="Wakeup reason (for wake)")
+    p_inf.add_argument("--llm", action="store_true", help="Attach live LLMClient Slow-Path strategist during cycle/serve")
+    p_inf.add_argument("--provider", default="", help="Preferred LLM provider for --llm strategist")
+    p_inf.add_argument("--poll-interval", type=float, default=5.0, help="Polling interval seconds (for serve)")
+    p_inf.add_argument("--max-cycles", type=int, default=None, help="Optional max polling cycles (for serve)")
 
     return parser, sub
 

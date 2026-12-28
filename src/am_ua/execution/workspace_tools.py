@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import subprocess
 import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -26,6 +27,7 @@ from am_ua.execution.mcp_federation import MCPFederationHub
 from am_ua.execution.pc_automation import PCAutomationEngine
 from am_ua.execution.subagent_bus import SubAgentSessionBus
 from am_ua.execution.workspace_shell import (
+    PersistentShellSession,
     eval_code_sandbox,
     fetch_web_url,
     run_post_edit_diagnostics,
@@ -62,6 +64,7 @@ class WorkspaceTools:
         web_search_fn: Optional[Callable[[str, int, str], List[Dict[str, str]]]] = None,
         skill_catalog_store: Optional[Any] = None,
         strict_read_before_edit: bool = False,
+        use_persistent_shell: bool = True,
     ) -> None:
         from am_ua.execution.file_state_and_shadow import FileStateLedger, ShadowGitCheckpointEngine
         from am_ua.execution.mature_tools_pack import BackgroundProcessManager
@@ -92,6 +95,9 @@ class WorkspaceTools:
         self._shadow_git = ShadowGitCheckpointEngine(self.ws)
         self._task_list: List[Dict[str, str]] = []
         self._io_lock = threading.RLock()
+        self._use_persistent_shell = bool(use_persistent_shell)
+        self._shell_session: Optional[PersistentShellSession] = None
+        self._snap_stat_cache: Dict[str, Tuple[int, int, str, Optional[str]]] = {}
         self.taint_tracker = RuntimeTaintTracker(enforce=enforce_taint)
         # Workspace itself must be a constitutionally writable location (project root or safe temp root).
         self.seal_guard.assert_write_allowed(self.ws / ".am_probe", actor="agent_loop")
@@ -373,7 +379,18 @@ class WorkspaceTools:
         }
 
     def run(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        return run_shell_command(self.ws, args, default_timeout_s=self.cmd_timeout_s)
+        sess: Optional[PersistentShellSession] = None
+        if self._use_persistent_shell and bool(args.get("persistent", True)):
+            with self._io_lock:
+                if self._shell_session is None:
+                    self._shell_session = PersistentShellSession(self.ws)
+                sess = self._shell_session
+        return run_shell_command(
+            self.ws,
+            args,
+            default_timeout_s=self.cmd_timeout_s,
+            shell_session=sess,
+        )
 
     # ---- PC Automation & Adaptive Skill Tools
     def pc_observe(self, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -589,6 +606,68 @@ class WorkspaceTools:
 
         return _git_ops(self.ws, self.resolve, args)
 
+    def _build_live_subagent_worker(
+        self,
+        *,
+        role: str,
+        max_turns: int = 8,
+    ) -> Callable[[str, str, Path], Dict[str, Any]]:
+        """Build a real `AgentLoop` sub-worker when `self._llm` is configured; else honest dry-echo."""
+        if self._llm is None:
+            def _dry_worker(sid: str, objective_txt: str, ws_path: Path) -> Dict[str, Any]:
+                return {
+                    "ok": True,
+                    "execution_mode": "no_llm_dry_echo",
+                    "session_id": sid,
+                    "objective": objective_txt,
+                    "role": role,
+                    "workspace": str(ws_path),
+                    "summary": f"[no_llm_dry_echo] {objective_txt[:140]}",
+                }
+            return _dry_worker
+
+        def _live_worker(sid: str, objective_txt: str, ws_path: Path) -> Dict[str, Any]:
+            from am_ua.contracts.contracts import default_temp_dir
+            from am_ua.execution.agent_loop import AgentLoop
+            from am_ua.execution.durable_engine import DurableExecutionEngine
+
+            sub_db_dir = default_temp_dir() / "omni_subagents"
+            sub_db_dir.mkdir(parents=True, exist_ok=True)
+            safe_sid = re.sub(r"[^A-Za-z0-9_-]+", "_", str(sid))[:48]
+            sub_loop = AgentLoop(
+                engine=DurableExecutionEngine(sub_db_dir / f"{safe_sid}.db"),
+                seal_guard=self.seal_guard,
+                llm=self._llm,
+                pc_engine=self._pc_engine,
+                skill_forge=self._skill_forge,
+                memory_provider=self._memory_provider,
+                skill_catalog_store=self._skill_catalog_store,
+            )
+            res = sub_loop.run(
+                objective_txt,
+                ws_path,
+                mission_id=safe_sid,
+                max_turns=max(1, min(int(max_turns), 20)),
+                role=role,
+                use_judge=False,
+                enable_zero_token_offload=True,
+            )
+            passed = str(res.status).startswith("VERIFIED") or res.status == "COMPLETED_UNVERIFIED"
+            return {
+                "ok": passed,
+                "execution_mode": "live_agent_loop",
+                "session_id": sid,
+                "role": role,
+                "status": res.status,
+                "summary": res.final_summary,
+                "turns": res.turns,
+                "changed_files": res.changed_files,
+                "tokens_used": int(res.tokens.get("prompt", 0)) + int(res.tokens.get("completion", 0)),
+                "otel_trace_id": res.otel_trace_id,
+            }
+
+        return _live_worker
+
     def spawn_agent(self, args: Dict[str, Any]) -> Dict[str, Any]:
         if self._subagent_bus is None:
             return {"ok": False, "error": "SubAgentSessionBus is not configured"}
@@ -598,14 +677,13 @@ class WorkspaceTools:
         role = str(args.get("role", "general_engineer"))
         parent_id = str(args.get("parent_id", "root"))
         current_depth = int(args.get("current_depth", 0))
+        max_turns = int(args.get("max_turns", 8))
         ws = str(self.ws)
-
-        def _worker(sid: str, objective_txt: str, ws_path: Path) -> Dict[str, Any]:
-            return {"ok": True, "session_id": sid, "objective": objective_txt, "role": role, "workspace": str(ws_path)}
+        worker_fn = self._build_live_subagent_worker(role=role, max_turns=max_turns)
 
         return self._subagent_bus.spawn_session(
             obj,
-            _worker,
+            worker_fn,
             parent_id=parent_id,
             current_depth=current_depth,
             role=role,
@@ -638,7 +716,13 @@ class WorkspaceTools:
         if not obj:
             return {"ok": False, "error": "missing required 'objective' for spawn_team"}
         file_count = int(args.get("workspace_file_count", 0))
-        return self._subagent_bus.orchestrate_team(obj, workspace_file_count=file_count)
+        max_turns = int(args.get("max_turns", 6))
+        worker_fn = self._build_live_subagent_worker(role="team_specialist", max_turns=max_turns)
+        return self._subagent_bus.orchestrate_team(
+            obj,
+            worker_fn=worker_fn,
+            workspace_file_count=file_count,
+        )
 
     def mcp_call(self, args: Dict[str, Any]) -> Dict[str, Any]:
         if self._mcp_hub is None:
@@ -853,6 +937,12 @@ class WorkspaceTools:
 
     def close(self) -> None:
         with self._io_lock:
+            if self._shell_session is not None:
+                try:
+                    self._shell_session.close()
+                except Exception:
+                    pass
+                self._shell_session = None
             try:
                 self._bg_procs.close_all()
             except Exception:
@@ -869,23 +959,117 @@ class WorkspaceTools:
                     pass
                 self._browser = None
 
+    def _read_hash_cached(self, rel: str, fp: Path) -> Optional[Tuple[str, Optional[str]]]:
+        try:
+            st = fp.stat()
+        except OSError:
+            return None
+        cached = self._snap_stat_cache.get(rel)
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return (cached[2], cached[3])
+        try:
+            data = fp.read_bytes() if st.st_size <= 512_000 else b""
+        except OSError:
+            return None
+        try:
+            txt: Optional[str] = data.decode("utf-8")
+        except UnicodeDecodeError:
+            txt = None
+        digest = hashlib.sha256(data).hexdigest()
+        self._snap_stat_cache[rel] = (st.st_mtime_ns, st.st_size, digest, txt)
+        return (digest, txt)
+
+    def _git_fast_snapshot(self) -> Optional[Dict[str, Tuple[str, Optional[str]]]]:
+        """O(dirty) snapshot for git workspaces via `git ls-files --stage` + `git status --porcelain=v1 -z` (~50-200ms vs 55s)."""
+        if not (self.ws / ".git").exists():
+            return None
+        try:
+            st_proc = subprocess.run(
+                ["git", "status", "--porcelain=v1", "-z", "-uall"],
+                cwd=str(self.ws),
+                capture_output=True,
+                timeout=8.0,
+                check=False,
+            )
+            ls_proc = subprocess.run(
+                ["git", "ls-files", "--stage", "-z"],
+                cwd=str(self.ws),
+                capture_output=True,
+                timeout=8.0,
+                check=False,
+            )
+        except Exception:
+            return None
+        if st_proc.returncode != 0 or ls_proc.returncode != 0:
+            return None
+
+        dirty_paths: set[str] = set()
+        deleted_paths: set[str] = set()
+        raw_st = st_proc.stdout.decode("utf-8", errors="replace")
+        entries = raw_st.split("\0")
+        i = 0
+        while i < len(entries):
+            item = entries[i]
+            i += 1
+            if len(item) < 4:
+                continue
+            xy = item[:2]
+            path_part = item[3:]
+            if "R" in xy or "C" in xy:
+                i += 1  # skip source path token
+            if any(part in SKIP_DIRS for part in Path(path_part).parts):
+                continue
+            if xy.strip() == "D" or xy[1] == "D":
+                deleted_paths.add(path_part)
+            else:
+                dirty_paths.add(path_part)
+
+        snap: Dict[str, Tuple[str, Optional[str]]] = {}
+        raw_ls = ls_proc.stdout.decode("utf-8", errors="replace")
+        for rec in raw_ls.split("\0"):
+            if not rec or "\t" not in rec:
+                continue
+            meta, rel = rec.split("\t", 1)
+            if rel in deleted_paths or any(part in SKIP_DIRS for part in Path(rel).parts):
+                continue
+            if rel in dirty_paths:
+                val = self._read_hash_cached(rel, self.ws / rel)
+                if val is not None:
+                    snap[rel] = val
+            else:
+                parts = meta.split()
+                blob_sha = parts[1] if len(parts) >= 2 else meta
+                snap[rel] = (f"git:{blob_sha}", None)
+            if len(snap) >= 5000:
+                return snap
+
+        for rel in sorted(dirty_paths):
+            if rel in snap or rel in deleted_paths:
+                continue
+            fp = self.ws / rel
+            if fp.is_file():
+                val = self._read_hash_cached(rel, fp)
+                if val is not None:
+                    snap[rel] = val
+            if len(snap) >= 5000:
+                break
+        return snap
+
     # ---- snapshot for evidence diffs
     def snapshot(self) -> Dict[str, Tuple[str, Optional[str]]]:
+        fast = self._git_fast_snapshot()
+        if fast is not None:
+            return fast
         snap: Dict[str, Tuple[str, Optional[str]]] = {}
         for root, dirs, files in os.walk(self.ws):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
             for f in files:
                 fp = Path(root) / f
-                try:
-                    data = fp.read_bytes() if fp.stat().st_size <= 512_000 else b""
-                except OSError:
-                    continue
                 rel = fp.relative_to(self.ws).as_posix()
-                try:
-                    txt: Optional[str] = data.decode("utf-8")
-                except UnicodeDecodeError:
-                    txt = None
-                snap[rel] = (hashlib.sha256(data).hexdigest(), txt)
+                val = self._read_hash_cached(rel, fp)
+                if val is None:
+                    continue
+                snap[rel] = val
                 if len(snap) >= 5000:
                     return snap
         return snap

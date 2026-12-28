@@ -253,11 +253,28 @@ class InfiniteMissionStore:
                         cycle_count INTEGER NOT NULL DEFAULT 0,
                         active_variant TEXT NOT NULL DEFAULT 'baseline',
                         active_strategy_json TEXT NOT NULL DEFAULT '{}',
+                        previous_variant TEXT NOT NULL DEFAULT '',
+                        previous_strategy_json TEXT NOT NULL DEFAULT '{}',
+                        promoted_at REAL NOT NULL DEFAULT 0.0,
+                        promotion_baseline_metric REAL,
                         created_at REAL NOT NULL,
                         updated_at REAL NOT NULL
                     )
                     """
                 )
+                # Forward-compatible migration for existing v16.1 SQLite DBs
+                existing_cols = {
+                    str(r["name"])
+                    for r in conn.execute("PRAGMA table_info(infinite_missions);").fetchall()
+                }
+                for col_name, col_ddl in (
+                    ("previous_variant", "TEXT NOT NULL DEFAULT ''"),
+                    ("previous_strategy_json", "TEXT NOT NULL DEFAULT '{}'"),
+                    ("promoted_at", "REAL NOT NULL DEFAULT 0.0"),
+                    ("promotion_baseline_metric", "REAL"),
+                ):
+                    if col_name not in existing_cols:
+                        conn.execute(f"ALTER TABLE infinite_missions ADD COLUMN {col_name} {col_ddl};")
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS fast_path_outcomes (
@@ -392,6 +409,14 @@ class InfiniteMissionStore:
             "cycle_count": int(row["cycle_count"]),
             "active_variant": str(row["active_variant"]),
             "active_strategy": json.loads(row["active_strategy_json"]),
+            "previous_variant": str(row["previous_variant"] or ""),
+            "previous_strategy": json.loads(row["previous_strategy_json"] or "{}"),
+            "promoted_at": float(row["promoted_at"] or 0.0),
+            "promotion_baseline_metric": (
+                float(row["promotion_baseline_metric"])
+                if row["promotion_baseline_metric"] is not None
+                else None
+            ),
             "created_at": float(row["created_at"]),
             "updated_at": float(row["updated_at"]),
         }
@@ -749,13 +774,16 @@ class InfiniteMissionStore:
         *,
         winning_variant: str,
         strategy_patch: Mapping[str, Any],
+        baseline_metric: Optional[float] = None,
         now: Optional[float] = None,
     ) -> Dict[str, Any]:
         m = self.get_mission(mission_id)
         if m is None:
             raise KeyError(f"Unknown mission: {mission_id!r}")
         ts = float(now if now is not None else time.time())
-        merged = dict(m["active_strategy"])
+        prev_variant = str(m["active_variant"])
+        prev_strategy = dict(m["active_strategy"])
+        merged = dict(prev_strategy)
         clean_patch, _ = DEFAULT_SECRET_REDACTOR.redact_structure(dict(strategy_patch))
         if isinstance(clean_patch, dict):
             merged.update(clean_patch)
@@ -765,16 +793,84 @@ class InfiniteMissionStore:
                 conn.execute(
                     """
                     UPDATE infinite_missions
-                    SET active_variant = ?, active_strategy_json = ?, updated_at = ?
+                    SET previous_variant = ?,
+                        previous_strategy_json = ?,
+                        promoted_at = ?,
+                        promotion_baseline_metric = ?,
+                        active_variant = ?,
+                        active_strategy_json = ?,
+                        updated_at = ?
                     WHERE mission_id = ?
                     """,
-                    (winning_variant, json.dumps(merged, ensure_ascii=False), ts, mission_id),
+                    (
+                        prev_variant,
+                        json.dumps(prev_strategy, ensure_ascii=False),
+                        ts,
+                        baseline_metric,
+                        winning_variant,
+                        json.dumps(merged, ensure_ascii=False),
+                        ts,
+                        mission_id,
+                    ),
                 )
                 conn.execute("COMMIT;")
             except BaseException:
                 conn.execute("ROLLBACK;")
                 raise
-        return {"ok": True, "active_variant": winning_variant, "active_strategy": merged}
+        return {
+            "ok": True,
+            "active_variant": winning_variant,
+            "previous_variant": prev_variant,
+            "active_strategy": merged,
+        }
+
+    def rollback_active_strategy(
+        self,
+        mission_id: str,
+        *,
+        reason: str,
+        now: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Canary auto-rollback reverting `active_variant` and `active_strategy` to `previous_*`."""
+        m = self.get_mission(mission_id)
+        if m is None:
+            raise KeyError(f"Unknown mission: {mission_id!r}")
+        prev_var = str(m.get("previous_variant") or "").strip()
+        if not prev_var:
+            return {"ok": False, "rolled_back": False, "reason": "no_previous_variant_recorded"}
+        ts = float(now if now is not None else time.time())
+        rolled_from = str(m["active_variant"])
+        prev_strat = dict(m.get("previous_strategy") or {})
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                conn.execute(
+                    """
+                    UPDATE infinite_missions
+                    SET active_variant = ?,
+                        active_strategy_json = ?,
+                        previous_variant = '',
+                        previous_strategy_json = '{}',
+                        promoted_at = 0.0,
+                        promotion_baseline_metric = NULL,
+                        updated_at = ?
+                    WHERE mission_id = ?
+                    """,
+                    (prev_var, json.dumps(prev_strat, ensure_ascii=False), ts, mission_id),
+                )
+                conn.execute("COMMIT;")
+            except BaseException:
+                conn.execute("ROLLBACK;")
+                raise
+        return {
+            "ok": True,
+            "rolled_back": True,
+            "from_variant": rolled_from,
+            "restored_variant": prev_var,
+            "restored_strategy": prev_strat,
+            "reason": reason,
+            "rolled_back_at": ts,
+        }
 
     def record_supervisor_cycle(
         self,
@@ -922,11 +1018,12 @@ class SupervisorOptimizerLoop:
                 "budget_usd_cap": mission["budget_usd_cap"],
             }
 
-        tracer = OmniTracer(service_name="omni-executor", service_version="16.1.0")
+        tracer = OmniTracer(service_name="omni-executor", service_version="16.2.0")
         verdicts: List[Dict[str, Any]] = []
         promotions: List[Dict[str, Any]] = []
         blocked_mutations: List[Dict[str, Any]] = []
         new_bets: List[Dict[str, Any]] = []
+        canary_rollback: Optional[Dict[str, Any]] = None
 
         with tracer.start_span("infinite.supervisor.cycle", {"mission_id": mission_id, "cycle": mission["cycle_count"] + 1}):
             hierarchy = MetricHierarchy.from_dict(mission["hierarchy"])
@@ -934,6 +1031,40 @@ class SupervisorOptimizerLoop:
             fresh_agg = self.store.aggregate_outcomes(mission_id, since_ts=since_last)
             active_agg = self.store.aggregate_outcomes(mission_id, variant_id=mission["active_variant"])
             active_eval = hierarchy.evaluate(active_agg["means"])
+
+            # 0. Canary Auto-Rollback Gate: if a promoted variant degrades post-promotion, revert automatically!
+            promoted_at = float(mission.get("promoted_at") or 0.0)
+            prev_var = str(mission.get("previous_variant") or "").strip()
+            if promoted_at > 0.0 and prev_var:
+                canary_agg = self.store.aggregate_outcomes(
+                    mission_id,
+                    variant_id=mission["active_variant"],
+                    since_ts=promoted_at,
+                )
+                if canary_agg["sample_count"] >= 2:
+                    canary_eval = hierarchy.evaluate(canary_agg["means"])
+                    base_ref = mission.get("promotion_baseline_metric")
+                    degraded = False
+                    rb_reason = ""
+                    if not canary_eval["guardrails_passed"]:
+                        degraded = True
+                        rb_reason = f"canary_guardrail_violated: {canary_eval['guardrail_violations']}"
+                    elif base_ref is not None:
+                        rel_delta = hierarchy.improvement_ratio(float(base_ref), float(canary_eval["primary_value"]))
+                        if rel_delta <= -0.10:
+                            degraded = True
+                            rb_reason = (
+                                f"canary_primary_metric_regression ({rel_delta:+.2%}) "
+                                f"on {hierarchy.primary_metric} ({canary_eval['primary_value']} vs baseline {base_ref})"
+                            )
+                    if degraded:
+                        with tracer.start_span("infinite.canary.rollback", {"mission_id": mission_id, "reason": rb_reason[:200]}):
+                            canary_rollback = self.store.rollback_active_strategy(mission_id, reason=rb_reason, now=ts)
+                        refreshed = self.store.get_mission(mission_id)
+                        if refreshed is not None:
+                            mission = refreshed
+                            active_agg = self.store.aggregate_outcomes(mission_id, variant_id=mission["active_variant"])
+                            active_eval = hierarchy.evaluate(active_agg["means"])
 
             # 1. Evaluate all OPEN bets
             open_bets = self.store.list_bets(mission_id, status="OPEN")
@@ -952,10 +1083,13 @@ class SupervisorOptimizerLoop:
                             mut_result = dict(mutator_fn(bet, v))
                         raw_patch = mut_spec.get("strategy_patch")
                         strat_patch: Dict[str, Any] = raw_patch if isinstance(raw_patch, dict) else dict(mut_spec)
+                        base_agg_ref = self.store.aggregate_outcomes(mission_id, variant_id=bet["baseline_variant_id"])
+                        base_metric_ref = base_agg_ref["means"].get(hierarchy.primary_metric)
                         self.store.apply_promoted_strategy(
                             mission_id,
                             winning_variant=bet["variant_id"],
                             strategy_patch=strat_patch,
+                            baseline_metric=float(base_metric_ref) if base_metric_ref is not None else None,
                             now=ts,
                         )
                         promotions.append({
@@ -1009,9 +1143,13 @@ class SupervisorOptimizerLoop:
                         remaining_open_evals.append(float(created["eval_after_at"]))
 
             # 3. Self-Scheduled Dynamic Wakeup
-            any_gr_violation = (not active_eval["guardrails_passed"]) or any(
-                v["decision"] == "KILLED" and str(v.get("reason", "")).startswith("guardrail_violated")
-                for v in verdicts
+            any_gr_violation = (
+                (not active_eval["guardrails_passed"])
+                or (canary_rollback is not None)
+                or any(
+                    v["decision"] == "KILLED" and str(v.get("reason", "")).startswith("guardrail_violated")
+                    for v in verdicts
+                )
             )
             wake = AdaptiveWakePolicy.decide_next_wake(
                 now=ts,
@@ -1048,6 +1186,7 @@ class SupervisorOptimizerLoop:
             "fresh_outcomes_count": fresh_agg["sample_count"],
             "verdicts": verdicts,
             "promotions": promotions,
+            "canary_rollback": canary_rollback,
             "blocked_mutations": blocked_mutations,
             "new_bets": new_bets,
             "next_wake": wake,
@@ -1074,6 +1213,99 @@ class SupervisorOptimizerLoop:
             )
         return {"ok": True, "due_count": len(due), "cycles": results}
 
+    def serve(
+        self,
+        *,
+        poll_interval_s: float = 5.0,
+        max_cycles: Optional[int] = None,
+        strategist_fn: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+        mutator_fn: Optional[Callable[[Dict[str, Any], Dict[str, Any]], Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Run a continuous background Meta-Supervisor loop waking due missions dynamically."""
+        polls = 0
+        total_executed = 0
+        history: List[Dict[str, Any]] = []
+        sleep_s = max(0.05, float(poll_interval_s))
+        while max_cycles is None or polls < int(max_cycles):
+            polls += 1
+            batch = self.run_due_cycles(strategist_fn=strategist_fn, mutator_fn=mutator_fn)
+            total_executed += int(batch["due_count"])
+            history.append(batch)
+            if max_cycles is not None and polls >= int(max_cycles):
+                break
+            time.sleep(sleep_s)
+        return {
+            "ok": True,
+            "polls": polls,
+            "missions_cycled": total_executed,
+            "batches": history[-10:],
+        }
+
+
+def _parse_json_from_llm_text(text: str) -> Dict[str, Any]:
+    raw = (text or "").strip()
+    if not raw:
+        return {}
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[-1]
+        if raw.endswith("```"):
+            raw = raw[:-3].strip()
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start != -1 and end > start:
+            try:
+                parsed2 = json.loads(raw[start : end + 1])
+                return parsed2 if isinstance(parsed2, dict) else {}
+            except json.JSONDecodeError:
+                return {}
+        return {}
+
+
+def build_llm_strategist(
+    llm_client: Any,
+    *,
+    prefer_provider: Optional[str] = None,
+    max_bets_per_cycle: int = 2,
+) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
+    """Build a Slow-Path Meta-Supervisor `strategist_fn` powered by any `LLMClient`-compatible object."""
+    sys_prompt = (
+        "You are an autonomous Meta-Supervisor optimizing a continuous mission under hard guardrails. "
+        "Respond ONLY with a single JSON object containing optional keys:\n"
+        '{"next_wake_in_s": <number>, "next_wake_reason": "<short reason>", '
+        '"propose_bets": [{"hypothesis": "...", "variant_id": "v_...", '
+        '"mutation_spec": {"strategy_patch": {...}}, "allocated_budget_usd": 1.0, '
+        '"min_samples": 3, "promote_threshold": 0.05, "eval_after_s": 300}]}\n'
+        "Propose at most 2 concise, falsifiable bets. Never violate mission guardrails or budget."
+    )
+
+    def _strategist(ctx: Dict[str, Any]) -> Dict[str, Any]:
+        payload_txt = json.dumps(ctx, ensure_ascii=False, default=str)[:8000]
+        messages = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": f"MISSION TELEMETRY SNAPSHOT:\n{payload_txt}"},
+        ]
+        try:
+            resp = llm_client.chat(
+                messages,
+                max_tokens=900,
+                temperature=0.2,
+                json_mode=True,
+                prefer=prefer_provider,
+            )
+        except TypeError:
+            resp = llm_client.chat(messages)
+        plan = _parse_json_from_llm_text(str(getattr(resp, "text", "")))
+        raw_bets = plan.get("propose_bets")
+        if isinstance(raw_bets, list):
+            plan["propose_bets"] = [b for b in raw_bets if isinstance(b, dict)][:max_bets_per_cycle]
+        return plan
+
+    return _strategist
+
 
 __all__ = [
     "AdaptiveWakePolicy",
@@ -1081,4 +1313,5 @@ __all__ = [
     "MetricHierarchy",
     "MetricSpec",
     "SupervisorOptimizerLoop",
+    "build_llm_strategist",
 ]

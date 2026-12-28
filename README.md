@@ -7,7 +7,7 @@
 [![Benchmark](https://img.shields.io/badge/AM--Bench%20code-13%2F15%20%2B%202%2F2%20re--run-2ea44f?style=flat-square)](#benchmarks-and-honest-caveats)
 [![Deterministic Rails](https://img.shields.io/badge/deterministic%20rails-220%20zero--token-0969da?style=flat-square)](#complete-cli-reference-all-35-subcommands)
 [![Static analysis](https://img.shields.io/badge/built--in%20SAST-grade%20A-0969da?style=flat-square)](SECURITY.md)
-[![Version](https://img.shields.io/badge/release-v16.1.0-0969da?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/release-v16.2.0-0969da?style=flat-square)](CHANGELOG.md)
 [![Protocols](https://img.shields.io/badge/protocols-MCP%20%7C%20A2A%20v0.3%20%7C%20AG--UI-8250df?style=flat-square)](#protocol-integrations)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square)](LICENSE)
@@ -204,7 +204,7 @@ Every capability is accessible through `.\omni-executor.cmd <command> [args]` (o
 | :--- | :--- | :--- |
 | **`doctor`** | Full readiness audit: single state owner, constitutional SHA-256 seal, topology compliance, native accelerators (`rg`/`ast-grep`/`basedpyright`/`ruff`/`docker`/`gh`), daemon & PR bridge readiness, OpenTelemetry tracing status, Infinite Agent Engine readiness, caller-agent attribution, walk-up `.omni/context.json`, and host headroom | `[--llm]` `[--workspace DIR]` (`exit 0` if healthy and topology valid) |
 | **`telemetry`** | Inspect persisted OpenTelemetry OTLP spans (`p50`/`p95` latencies, error counts, trace counts) or emit/flush W3C OTLP/HTTP JSON (`resourceSpans`) payloads | `status\|export` `[--trace-dir DIR]` `[--workspace DIR]` `[--limit N]` |
-| **`infinite`** | Infinite Agent Engine: create metric-governed continuous missions, record Fast-Path outcomes, propose A/B bets, run Slow-Path Meta-Supervisor cycles with constitution-guarded promotion, and self-schedule dynamic wakeups | `create\|list\|record\|bet\|cycle\|wake\|report\|pause\|resume` `--id ID` `--metric NAME` `--guardrails JSON` `--variant V` `--metrics JSON` `--delay-s SEC` |
+| **`infinite`** | Infinite Agent Engine: create metric-governed continuous missions, record Fast-Path outcomes, propose A/B bets, run Slow-Path Meta-Supervisor cycles/daemon (`--llm`) with Canary Auto-Rollback & constitution-guarded promotion, and self-schedule dynamic wakeups | `create\|list\|record\|bet\|cycle\|serve\|wake\|report\|pause\|resume` `--id ID` `--metric NAME` `--guardrails JSON` `--llm` `--delay-s SEC` |
 | **`docs`** | Instant offline agent-first reference card covering semantic exit codes, playbooks, resumable batches, and context/history refs | `--topic overview\|exit-codes\|playbooks\|batch\|context` `--llm` |
 | **`completion`** | Emit native shell completion scripts covering all CLI subcommands and sub-actions | `bash\|zsh\|fish\|pwsh` |
 | **`history`** | Inspect append-only `.omni/history.jsonl` run ledger and resolve semantic references (`@last`, `@last:any`, `@N`, `@slug`) | `list\|resolve` `[ref]` `--workspace DIR` `--limit N` |

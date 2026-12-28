@@ -283,7 +283,8 @@ def test_v161_cli_kernel_and_governance_gates(tmp_path: Path) -> None:
     assert doc["topology_v2_ok"] is True
     assert doc["seal_valid"] is True
 
-    assert am_ua.__version__ == "16.1.0"
+    ver_parts = tuple(int(x) for x in am_ua.__version__.split(".")[:2])
+    assert ver_parts >= (16, 1)
     assert InterRepoTopologyGate().audit_package_imports(ROOT / "src" / "am_ua")["ok"] is True
     shield = AgentShieldAuditor().scan_directory(ROOT)
     assert shield.passed is True and shield.grade == "A"

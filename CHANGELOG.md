@@ -3,6 +3,27 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [16.2.0] - 2026-12-28
+
+### Added
+- **Warm Persistent Shell Session** (`PersistentShellSession` in `src/am_ua/execution/workspace_shell.py`):
+  - Eliminates per-command cold shell boot overhead on Windows/POSIX with thread-safe marker framing, strict timeout kill+respawn, and clean teardown on `WorkspaceTools.close()`.
+- **Dynamic Mid-Run Tool Discovery** (`request_tools` & `resolve_dynamic_tools` in `src/am_ua/execution/tool_schemas.py` and `agent_loop.py`):
+  - Allows native tool-calling sessions to unlock additional built-in tools (`lsp_query`, `cpg_impact`, `git_ops`, `ast_grep_search`, `web_fetch`, etc.) on demand mid-run while strictly honoring `ROLE_TOOL_SCOPES` and `plan` mode read-only restrictions.
+  - Added `apply_patch` and `glob_files` to the default core coding native tool surface.
+- **Infinite Agent Live LLM Strategist & Canary Auto-Rollback** (`src/am_ua/runtime/infinite_agent.py`):
+  - `build_llm_strategist(llm_client)` for autonomous JSON bet generation & dynamic wakeup planning, wired to `omni infinite cycle --llm` and `omni infinite serve [--llm] [--poll-interval] [--max-cycles]`.
+  - Automatic **Canary Auto-Rollback**: tracks `previous_variant`, `previous_strategy`, and `promotion_baseline_metric` (with automatic SQLite schema migration) and automatically reverts promoted variants on post-promotion guardrail violation or >=10% primary metric regression.
+
+### Changed
+- **O(dirty) Fast Git Snapshot & Zero `.ruff_cache` Pollution** (`workspace_tools.py`, `loop_recovery_and_bon.py`, `loop_prompts_and_scopes.py`, `native_backends.py`):
+  - Replaced full 5,000-file disk hashing in `WorkspaceTools.snapshot()` with `git ls-files --stage` + `git status --porcelain=v1 -z` and stat-cached non-git fallback + lazy `git show HEAD:<rel>` diff resolution (cutting 5,000-file repo snapshots from ~55s to sub-second).
+  - Passed `--no-cache` to `ruff_diagnostics`, added `.ruff_cache` to `SKIP_DIRS`, and eliminated duplicate `ruff` subprocess invocations after Python edits (`ruff_reused`).
+- **Live Subagent & Team Execution** (`workspace_tools.py`):
+  - Replaced synthetic `spawn_agent` / `spawn_team` stubs with live `AgentLoop` execution whenever `llm_client` is configured (and explicit `no_llm_dry_echo` tagging when no LLM is present).
+- **Parallel `PURE_READ` OpenTelemetry Spans** (`agent_loop.py`):
+  - Instrumented parallel read worker execution with `agent.tool.<name>` OTel spans (`parallel=True`), closing the observability blind spot for batched reads.
+
 ## [16.1.0] - 2026-12-28
 
 ### Added

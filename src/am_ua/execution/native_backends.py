@@ -251,7 +251,7 @@ class NativeBackendRouter:
             return {"ok": True, "backend": "none", "diagnostics": []}
         try:
             proc = subprocess.run(
-                [ruff_bin, "check", "--output-format", "json", "--no-fix", str(file_path)],
+                [ruff_bin, "check", "--no-cache", "--output-format", "json", "--no-fix", str(file_path)],
                 cwd=str(workspace),
                 capture_output=True,
                 text=True,
