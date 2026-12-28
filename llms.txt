@@ -3,8 +3,8 @@
 > Autonomous software engineering harness with a durable SQLite-WAL execution engine, executable verification oracle (`--verify`), pipe-aware fail-closed command gating, hierarchical multi-wave team orchestrator (`solo_specialist` -> `dev_squad` -> `executive_enterprise_fleet`), self-healing CDP browser engine, closed-loop Windows desktop RPA, AST-sealed adaptive Python skills, and native MCP / A2A v0.3 / AG-UI protocol support.
 
 ## Canonical Documentation
-- [README.md](README.md): Complete user & developer guide covering installation, 35 CLI subcommands, 50 workspace tools, 220 deterministic zero-token rails, 2,600+ SHA-256 verified skills & slash commands, 10 engineering personas, MCP/ACP/A2A/AG-UI integrations, live OpenTelemetry OTLP tracing, Infinite Agent Engine, 15 SAST rules, playbooks, benchmarks, and caveats.
-- [CHANGELOG.md](CHANGELOG.md): Keep-a-Changelog release history (v15.1.0 through v16.3.0).
+- [README.md](README.md): Complete user & developer guide covering installation, 36 CLI subcommands, 50 workspace tools, 220 deterministic zero-token rails, 2,600+ SHA-256 verified skills & slash commands, 10 engineering personas, MCP/ACP/A2A/AG-UI integrations, live OpenTelemetry OTLP tracing, Infinite Agent Engine, Continuous Eval Harness (Terminal-Bench & SWE-bench), 15 SAST rules, playbooks, benchmarks, and caveats.
+- [CHANGELOG.md](CHANGELOG.md): Keep-a-Changelog release history (v15.1.0 through v16.4.0).
 - [docs/ENGINEERING_AND_MATH_MANUAL.md](docs/ENGINEERING_AND_MATH_MANUAL.md): Exact mathematical formulations (durable effect fencing, Brier autonomy tiers, PageRank code centrality, RAM worker scaling, Casimir storage pressure, UCB1 evolution, pipe-aware command classification, and two-stage tool probability selection).
 - [CONTRIBUTING.md](CONTRIBUTING.md): Setup, automated verification gate, constitutional seal boundaries, and extension points.
 - [SECURITY.md](SECURITY.md): Defense-in-depth security architecture, secret/SAST rules, symlink protection, and reporting policy.
@@ -19,7 +19,8 @@
 - A2A v0.3 & Channel Gateway: `SubAgentSessionBus.handle_a2a_rpc` / `ingest_channel_event` (`src/am_ua/execution/subagent_bus.py`)
 - Live AG-UI SSE Stream: `--agui-port <port>` (`src/am_ua/cognition/agui_protocol.py`)
 
-## CLI Subcommands (35)
+## CLI Subcommands (36)
+- `eval list|run|report|compare|gate|leaderboard|export`: Continuous Evaluation Harness for Terminal-Bench & SWE-bench (portable 10-task built-in corpus + external JSONL datasets, SQLite-WAL longitudinal leaderboard, unbiased `pass@k`, latency p50/p95, SHA-256 anti-tamper guard, resumable parallel runs, McNemar comparison, CI Regression Gate, Markdown scorecards, and SWE-bench `predictions.json` export) (v16.4.0).
 - `infinite create|list|record|bet|cycle|serve|wake|report|pause|resume`: Infinite Agent Engine (hierarchical metric goals + guardrails, Fast-Path outcome ledger, A/B Bet Ledger, Canary Auto-Rollback, `--llm` Slow-Path strategist, and self-scheduled `AdaptiveWakePolicy`) (v16.2.0).
 - `telemetry status|export [--trace-dir DIR] [--limit N]`: Inspect OpenTelemetry OTLP spans (`p50`/`p95` latencies, trace/error counts) or emit/flush W3C OTLP/HTTP JSON (`resourceSpans`) payloads (v16.0.0).
 - `completion bash|zsh|fish|pwsh`: Emit static native shell completion scripts for `omni` and `omni-executor`.

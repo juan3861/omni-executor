@@ -608,18 +608,24 @@ class SWEBenchHarness:
         worktree_root: Optional[Path | str] = None,
     ) -> Dict[str, Any]:
         """Checkout `instance.base_commit` into an isolated git worktree when `source_repo` is a git repo."""
-        from am_ua.execution.git_worktree_manager import GitWorktreeManager
+        from am_ua.execution.worktree_swarm import GitWorktreeManager
 
         repo_path = Path(source_repo).resolve()
         if not (repo_path / ".git").exists():
             return {"ok": True, "isolated": False, "workspace": str(repo_path), "mode": "direct_dir"}
 
-        mgr = GitWorktreeManager(repo_path, worktree_root=Path(worktree_root) if worktree_root else None)
+        mgr = GitWorktreeManager(repo_path, worktrees_dir=Path(worktree_root) if worktree_root else None)
         wt = mgr.create_worktree(
             worker_id=f"swe_{instance.instance_id.replace('/', '_')[:24]}",
             base_ref=instance.base_commit or "HEAD",
         )
-        return {"ok": True, "isolated": True, "workspace": str(wt.path), "branch": wt.branch, "mode": "git_worktree"}
+        return {
+            "ok": True,
+            "isolated": wt.used_git_worktree,
+            "workspace": str(wt.worktree_path),
+            "branch": wt.branch_name,
+            "mode": "git_worktree" if wt.used_git_worktree else "isolated_copy",
+        }
 
     def run_dataset(
         self,

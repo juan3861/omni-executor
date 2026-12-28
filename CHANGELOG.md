@@ -3,6 +3,21 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [16.4.0] - 2026-12-28
+
+### Added
+- **Continuous Evaluation Harness for Terminal-Bench & SWE-bench** (`src/am_ua/execution/eval_task_packs.py`, `src/am_ua/execution/continuous_eval.py`):
+  - Curated 10-task zero-hardcoded-path cross-platform corpus (`6` Terminal-Bench CLI/SQLite/Git/ETL/Security/Concurrency tasks + `4` git-backed SWE-bench repository tasks with genuine `FAIL_TO_PASS`, `PASS_TO_PASS`, and `git apply` hidden `test_patch`), plus external JSON/JSONL dataset ingestion.
+  - Durable SQLite-WAL longitudinal store (`ContinuousEvalStore`) tracking runs by git commit/branch/OS, unbiased `pass@k` (Chen et al.), latency `p50`/`p95`, token/USD efficiency, 9-class failure taxonomy, SHA-256 anti-tamper protection over visible/baseline tests, crash-safe resumable runs, hard USD budget caps, cooperative per-task timeout cancellation (`MissionSteeringChannel`), parallel execution, paired McNemar run comparisons, CI **Regression Gate** (`RegressionGatePolicy`), Markdown scorecard rendering, and official SWE-bench `predictions.json` export.
+  - New `omni eval list|run|report|compare|gate|leaderboard|export` CLI subcommand (36 total CLI subcommands).
+  - Scheduled nightly & on-demand GitHub Actions workflow (`.github/workflows/continuous-eval.yml`) executing Oracle 100% self-qualification, Anti-Vacuity 0% baseline verification, and optional live-LLM evaluation with `$GITHUB_STEP_SUMMARY` scorecards.
+- **Expanded Strict `mypy` Typing Gate (29 → 31 Core Modules)**:
+  - Added `eval_task_packs.py` and `continuous_eval.py` to both Linux and Windows strict `mypy` CI gates.
+
+### Fixed
+- **SWE-bench Isolated Worktree Preparation** (`src/am_ua/execution/swebench_harness.py`):
+  - Fixed broken import in `SWEBenchHarness.prepare_instance_workspace()` (`git_worktree_manager` → `worktree_swarm.GitWorktreeManager`, `worktrees_dir`, `WorktreeHandle.worktree_path`/`branch_name`).
+
 ## [16.3.0] - 2026-12-28
 
 ### Added

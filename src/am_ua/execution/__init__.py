@@ -92,6 +92,22 @@ from .subagent_bus import (
     SubAgentSessionRecord,
     acquire_gui_exclusive_lock,
 )
+from .eval_task_packs import (
+    ALL_BUILTIN_TASKS,
+    EvalTaskSpec,
+    SWEBENCH_PACK,
+    TERMINAL_BENCH_PACK,
+    get_builtin_suite,
+    load_external_dataset_tasks,
+)
+from .continuous_eval import (
+    ContinuousEvalHarness,
+    ContinuousEvalStore,
+    EvalTaskOutcome,
+    RegressionGatePolicy,
+    RegressionGateResult,
+    compute_pass_at_k,
+)
 
 __all__ = [
     "AdaptiveSkillForge",
@@ -152,4 +168,16 @@ __all__ = [
     "SubAgentSessionRecord",
     "SubAgentDepthExceededError",
     "acquire_gui_exclusive_lock",
+    "ALL_BUILTIN_TASKS",
+    "EvalTaskSpec",
+    "SWEBENCH_PACK",
+    "TERMINAL_BENCH_PACK",
+    "get_builtin_suite",
+    "load_external_dataset_tasks",
+    "ContinuousEvalHarness",
+    "ContinuousEvalStore",
+    "EvalTaskOutcome",
+    "RegressionGatePolicy",
+    "RegressionGateResult",
+    "compute_pass_at_k",
 ]

@@ -5,9 +5,9 @@
 [![Tests](https://img.shields.io/badge/pytest-158%2B%20passed-2ea44f?style=flat-square)](tests/)
 [![SWE-bench Verified](https://img.shields.io/badge/SWE--bench%20Verified-9%2F12%20%2875%25%20%40%20%240.00%29-2ea44f?style=flat-square)](#benchmarks-and-honest-caveats)
 [![Benchmark](https://img.shields.io/badge/AM--Bench%20code-13%2F15%20%2B%202%2F2%20re--run-2ea44f?style=flat-square)](#benchmarks-and-honest-caveats)
-[![Deterministic Rails](https://img.shields.io/badge/deterministic%20rails-220%20zero--token-0969da?style=flat-square)](#complete-cli-reference-all-35-subcommands)
+[![Deterministic Rails](https://img.shields.io/badge/deterministic%20rails-220%20zero--token-0969da?style=flat-square)](#complete-cli-reference-all-36-subcommands)
 [![Static analysis](https://img.shields.io/badge/built--in%20SAST-grade%20A-0969da?style=flat-square)](SECURITY.md)
-[![Version](https://img.shields.io/badge/release-v16.3.0-0969da?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/release-v16.4.0-0969da?style=flat-square)](CHANGELOG.md)
 [![Protocols](https://img.shields.io/badge/protocols-MCP%20%7C%20A2A%20v0.3%20%7C%20AG--UI-8250df?style=flat-square)](#protocol-integrations)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square)](LICENSE)
@@ -20,7 +20,7 @@
 2. [Capability Overview](#capability-overview)
 3. [Architecture & Mission Lifecycle](#architecture--mission-lifecycle)
 4. [Quick Start & Environment Configuration](#quick-start--environment-configuration)
-5. [Complete CLI Reference (All 35 Subcommands)](#complete-cli-reference-all-35-subcommands)
+5. [Complete CLI Reference (All 36 Subcommands)](#complete-cli-reference-all-36-subcommands)
 6. [Complete Agent Tool Catalog (All 50 Workspace Tools)](#complete-agent-tool-catalog-all-50-workspace-tools)
 7. [Hierarchical Team Orchestration & Engineering Personas](#hierarchical-team-orchestration--engineering-personas)
 8. [Protocol Integrations (MCP, A2A v0.3, Multi-Channel Gateway & AG-UI SSE)](#protocol-integrations)
@@ -196,12 +196,13 @@ pytest tests -q                # Full automated suite (105 unit & integration te
 
 ---
 
-## Complete CLI Reference (All 35 Subcommands)
+## Complete CLI Reference (All 36 Subcommands)
 
 Every capability is accessible through `.\omni-executor.cmd <command> [args]` (or `python -m am_ua.cli <command>`). Non-TTY `stdout` automatically switches to single-line NDJSON while diagnostic banners route to `stderr`, downstream pipes short-circuit on upstream failure JSON, and exit codes map deterministically (`0` OK, `1` fatal, `2` usage, `3` auth, `4` budget, `5` policy, `6` task failed, `7` network, `8` not found, `9` rate limit).
 
 | Command | Summary | Key Options & Arguments |
 | :--- | :--- | :--- |
+| **`eval`** | Continuous Evaluation Harness for **Terminal-Bench** & **SWE-bench**: 10-task portable built-in corpus + external JSON/JSONL datasets, SQLite-WAL longitudinal leaderboard, unbiased `pass@k`, latency p50/p95, SHA-256 anti-tamper guard, resumable parallel runs, McNemar comparison, CI Regression Gate, Markdown scorecards, & SWE-bench `predictions.json` export | `list\|run\|report\|compare\|gate\|leaderboard\|export` `--suite quick\|terminal_bench\|swebench\|all` `--mode agent\|oracle\|baseline_noop` `--provider P` `--attempts K` `--concurrency N` `--max-cost-usd USD` `--baseline ID` `--candidate ID` `--min-pass-rate F` `--out-md FILE` |
 | **`doctor`** | Full readiness audit: single state owner, constitutional SHA-256 seal, topology compliance, native accelerators (`rg`/`ast-grep`/`basedpyright`/`ruff`/`docker`/`gh`), daemon & PR bridge readiness, OpenTelemetry tracing status, Infinite Agent Engine readiness, caller-agent attribution, walk-up `.omni/context.json`, and host headroom | `[--llm]` `[--workspace DIR]` (`exit 0` if healthy and topology valid) |
 | **`telemetry`** | Inspect persisted OpenTelemetry OTLP spans (`p50`/`p95` latencies, error counts, trace counts) or emit/flush W3C OTLP/HTTP JSON (`resourceSpans`) payloads | `status\|export` `[--trace-dir DIR]` `[--workspace DIR]` `[--limit N]` |
 | **`infinite`** | Infinite Agent Engine: create metric-governed continuous missions, record Fast-Path outcomes, propose A/B bets, run Slow-Path Meta-Supervisor cycles/daemon (`--llm`) with Canary Auto-Rollback & constitution-guarded promotion, and self-schedule dynamic wakeups | `create\|list\|record\|bet\|cycle\|serve\|wake\|report\|pause\|resume` `--id ID` `--metric NAME` `--guardrails JSON` `--llm` `--delay-s SEC` |

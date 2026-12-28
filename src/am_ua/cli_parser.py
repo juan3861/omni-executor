@@ -28,6 +28,7 @@ CLI_SUBACTION_MAP: Dict[str, List[str]] = {
     "memory": ["list", "delete", "firewall-stats"],
     "telemetry": ["status", "export"],
     "infinite": ["create", "list", "record", "bet", "cycle", "serve", "wake", "report", "pause", "resume"],
+    "eval": ["list", "run", "report", "compare", "gate", "leaderboard", "export"],
 }
 
 
@@ -323,6 +324,46 @@ def build_cli_parser(root: Path) -> Tuple[argparse.ArgumentParser, Any]:
     p_inf.add_argument("--provider", default="", help="Preferred LLM provider for --llm strategist")
     p_inf.add_argument("--poll-interval", type=float, default=5.0, help="Polling interval seconds (for serve)")
     p_inf.add_argument("--max-cycles", type=int, default=None, help="Optional max polling cycles (for serve)")
+
+    p_eval = sub.add_parser(
+        "eval",
+        help="Continuous Evaluation Harness for Terminal-Bench & SWE-bench (pass@k, SQLite-WAL leaderboard, regression gate) (v16.4)",
+    )
+    p_eval.add_argument(
+        "action",
+        choices=["list", "run", "report", "compare", "gate", "leaderboard", "export"],
+        help="Continuous eval action",
+    )
+    p_eval.add_argument("--suite", default="quick", help="Built-in suite (quick|terminal_bench|swebench|all)")
+    p_eval.add_argument("--dataset", default=None, help="Optional external SWE-bench or Terminal-Bench JSON/JSONL dataset path")
+    p_eval.add_argument("--only", default="", help="Comma-separated task IDs filter")
+    p_eval.add_argument("--limit", type=int, default=None, help="Optional max tasks to evaluate")
+    p_eval.add_argument("--mode", default="agent", choices=["agent", "oracle", "baseline_noop"], help="Evaluation execution mode")
+    p_eval.add_argument("--label", default="continuous", help="Run label for leaderboard & history")
+    p_eval.add_argument("--provider", default="groq", help="Preferred LLM provider (for mode=agent)")
+    p_eval.add_argument("--model", default="", help="Optional model tag recorded in leaderboard")
+    p_eval.add_argument("--workflow", default="react", choices=["react", "sparc", "hierarchical"])
+    p_eval.add_argument("--attempts", type=int, default=1, help="Attempts per task for unbiased pass@k")
+    p_eval.add_argument("--concurrency", type=int, default=2, help="Parallel worker threads")
+    p_eval.add_argument("--max-turns", type=int, default=None, help="Override max turns per task")
+    p_eval.add_argument("--max-cost-usd", type=float, default=None, help="Hard USD budget cap across the run")
+    p_eval.add_argument("--docker", action="store_true", help="Run verifiers inside --network=none hardened Docker container")
+    p_eval.add_argument("--wsl-namespace", action="store_true", help="Run verifiers inside WSL2 isolated Linux namespaces (Windows)")
+    p_eval.add_argument("--docker-image", default="python:3.11-slim", help="Docker image for verifier containers")
+    p_eval.add_argument("--resume", default=None, help="Resume an existing run_id skipping completed (task_id, attempt) pairs")
+    p_eval.add_argument("--run-id", default=None, help="Target run_id (for report/export; defaults to latest run)")
+    p_eval.add_argument("--baseline", default=None, help="Baseline run_id (for compare/gate/report)")
+    p_eval.add_argument("--candidate", default=None, help="Candidate run_id (for compare/gate; defaults to latest run)")
+    p_eval.add_argument("--min-pass-rate", type=float, default=None, help="Minimum pass@1 threshold for gate")
+    p_eval.add_argument("--max-drop", type=float, default=0.05, help="Max allowed pass@1 drop vs baseline for gate")
+    p_eval.add_argument("--max-cost-ratio", type=float, default=1.5, help="Max allowed candidate/baseline cost ratio for gate")
+    p_eval.add_argument("--max-latency-ratio", type=float, default=2.0, help="Max allowed p95 latency ratio vs baseline for gate")
+    p_eval.add_argument("--format", default="json", choices=["json", "markdown"], help="Output format for report")
+    p_eval.add_argument("--out-md", default=None, help="Optional file path to write Markdown evaluation scorecard")
+    p_eval.add_argument("--out-predictions", default=None, help="Optional file path to export official SWE-bench predictions.json")
+    p_eval.add_argument("--db", default="", help="Optional SQLite-WAL eval store path (default: <workspace>/.omni/eval_harness.db)")
+    p_eval.add_argument("--workspace", default=str(root), help="Workspace root directory")
+    p_eval.add_argument("--keep-workspaces", action="store_true", help="Retain temporary per-task workspaces after run")
 
     return parser, sub
 

@@ -217,6 +217,137 @@ def main(argv: list[str] | None = None) -> int:
             emit_cli_result({"ok": True, "mission": updated}, compact_ndjson=True if ndjson_mode else None)
             return 0
 
+    if args.cmd == "eval":
+        from am_ua.execution.continuous_eval import (
+            ContinuousEvalHarness,
+            ContinuousEvalStore,
+            RegressionGatePolicy,
+        )
+        from am_ua.execution.eval_task_packs import get_builtin_suite
+
+        ws_ev = Path(args.workspace).resolve()
+        db_ev = Path(args.db).resolve() if args.db else (ws_ev / ".omni" / "eval_harness.db")
+        store_ev = ContinuousEvalStore(db_ev)
+
+        if args.action == "list":
+            only_ids = [x.strip() for x in (args.only or "").split(",") if x.strip()] or None
+            tasks_ev = get_builtin_suite(args.suite, only_ids=only_ids)
+            if args.limit is not None:
+                tasks_ev = tasks_ev[: max(0, int(args.limit))]
+            emit_cli_result(
+                {
+                    "ok": True,
+                    "suite": args.suite,
+                    "count": len(tasks_ev),
+                    "tasks": [t.to_public_dict() for t in tasks_ev],
+                },
+                compact_ndjson=True if ndjson_mode else None,
+            )
+            return 0
+
+        if args.action == "run":
+            only_ids = [x.strip() for x in (args.only or "").split(",") if x.strip()] or None
+            harness_ev = ContinuousEvalHarness(store=store_ev, project_root=ROOT)
+            rep_ev = harness_ev.run_suite(
+                suite=args.suite,
+                dataset_path=args.dataset,
+                only_ids=only_ids,
+                limit=args.limit,
+                mode=args.mode,
+                label=fix_mangled_string(args.label),
+                provider=args.provider,
+                model=args.model,
+                workflow=args.workflow,
+                attempts_per_task=args.attempts,
+                concurrency=args.concurrency,
+                max_turns=args.max_turns,
+                max_cost_usd=args.max_cost_usd,
+                use_docker=bool(args.docker),
+                use_wsl_namespace=bool(args.wsl_namespace),
+                docker_image=args.docker_image,
+                resume_run_id=args.resume,
+                keep_workspaces=bool(args.keep_workspaces),
+                out_markdown=args.out_md,
+                out_predictions=args.out_predictions,
+                baseline_run_id=args.baseline,
+            )
+            emit_cli_result(rep_ev, compact_ndjson=True if ndjson_mode else None)
+            return 0 if rep_ev.get("ok") else 1
+
+        if args.action == "leaderboard":
+            suite_filter = None if args.suite == "quick" and "--suite" not in (argv or sys.argv[1:]) else args.suite
+            board = store_ev.leaderboard(suite=suite_filter, limit=args.limit or 20)
+            emit_cli_result(
+                {"ok": True, "db_path": str(db_ev), "count": len(board), "leaderboard": board},
+                compact_ndjson=True if ndjson_mode else None,
+            )
+            return 0
+
+        if args.action == "report":
+            rid = args.run_id
+            if not rid:
+                recent = store_ev.list_runs(limit=1)
+                if not recent:
+                    emit_cli_result({"ok": False, "error": "No evaluation runs found"}, compact_ndjson=True if ndjson_mode else None)
+                    return 1
+                rid = str(recent[0]["run_id"])
+            if args.format == "markdown":
+                md = store_ev.render_markdown_report(rid, baseline_run_id=args.baseline)
+                if args.out_md:
+                    Path(args.out_md).resolve().write_text(md, encoding="utf-8", newline="\n")
+                sys.stdout.write(md + "\n")
+                sys.stdout.flush()
+                return 0
+            run_rec = store_ev.get_run(rid)
+            if run_rec is None:
+                emit_cli_result({"ok": False, "error": f"Unknown run_id: {rid}"}, compact_ndjson=True if ndjson_mode else None)
+                return 1
+            outcomes = [o.to_dict() for o in store_ev.get_outcomes(rid)]
+            emit_cli_result({"ok": True, "run": run_rec, "outcomes": outcomes}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+
+        if args.action == "compare":
+            if not args.baseline or not args.candidate:
+                emit_cli_result(
+                    {"ok": False, "error": "--baseline and --candidate are required for 'eval compare'"},
+                    compact_ndjson=True if ndjson_mode else None,
+                )
+                return 2
+            comp = store_ev.compare_runs(args.baseline, args.candidate)
+            emit_cli_result({"ok": True, "comparison": comp}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+
+        if args.action == "gate":
+            cand_id = args.candidate or args.run_id
+            if not cand_id:
+                recent = store_ev.list_runs(limit=1)
+                if not recent:
+                    emit_cli_result({"ok": False, "error": "No candidate run found for 'eval gate'"}, compact_ndjson=True if ndjson_mode else None)
+                    return 1
+                cand_id = str(recent[0]["run_id"])
+            pol = RegressionGatePolicy(
+                min_pass_at_1=args.min_pass_rate,
+                max_pass_rate_drop=args.max_drop,
+                max_cost_regression_ratio=args.max_cost_ratio,
+                max_p95_latency_regression_ratio=args.max_latency_ratio,
+            )
+            verdict = store_ev.evaluate_regression_gate(cand_id, baseline_run_id=args.baseline, policy=pol)
+            emit_cli_result({"ok": verdict.passed, **verdict.to_dict()}, compact_ndjson=True if ndjson_mode else None)
+            return 0 if verdict.passed else 1
+
+        if args.action == "export":
+            rid = args.run_id
+            if not rid:
+                recent = store_ev.list_runs(limit=1)
+                if not recent:
+                    emit_cli_result({"ok": False, "error": "No evaluation runs found to export"}, compact_ndjson=True if ndjson_mode else None)
+                    return 1
+                rid = str(recent[0]["run_id"])
+            out_p = args.out_predictions or str(ws_ev / ".omni" / f"predictions_{rid}.json")
+            exported = store_ev.export_swebench_predictions(rid, out_p)
+            emit_cli_result({"ok": True, "run_id": rid, "predictions_path": str(exported)}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+
     if args.cmd == "docs":
         exit_codes_doc = {e.name: int(e) for e in CLIExitCode}
         catalog_doc = [{"code": e.code, "exit_code": int(e.exit_code), "retryable": e.retryable, "message": e.message} for e in CLI_ERROR_CATALOG]

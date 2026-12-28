@@ -168,4 +168,5 @@ def test_v163_agent_loop_mid_turn_steering_live_stream_and_cancel(tmp_path: Path
     assert res_cancel.finish_reason == "cancelled"
     assert "user_pressed_stop" in res_cancel.stop_reason
     assert res_cancel.steering_summary is not None and res_cancel.steering_summary["cancelled"] is True
-    assert am_ua.__version__ == "16.3.0"
+    ver_parts = tuple(int(x) for x in am_ua.__version__.split(".")[:2])
+    assert ver_parts >= (16, 3), am_ua.__version__
