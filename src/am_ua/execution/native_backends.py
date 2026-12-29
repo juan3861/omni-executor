@@ -350,7 +350,7 @@ class NativeBackendRouter:
                     timeout=timeout_s,
                     check=False,
                 )
-                diags: List[Dict[str, Any]] = []
+                diags = []
                 for ln in (proc.stdout or "").splitlines():
                     m = re.match(r"^.+?:(\d+):(?:\s*(\d+):)?\s*(error|warning|note):\s*(.+)$", ln.strip())
                     if m and m.group(3) in ("error", "warning"):

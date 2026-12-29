@@ -112,7 +112,7 @@ class CoreMemoryBlockStore:
                 blk = CoreMemoryBlock(
                     label=label,
                     value=str(cfg.get("initial", "")),
-                    limit=int(cfg.get("limit", 2000)),
+                    limit=int(str(cfg.get("limit", 2000))),
                     read_only=bool(cfg.get("read_only", False)),
                 )
                 blk.validate()

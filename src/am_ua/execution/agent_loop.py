@@ -766,7 +766,7 @@ class AgentLoop:
             try:
                 from am_ua.execution.apex_fault_localizer import AgentlessThreePhaseLocalizer
 
-                loc = AgentlessThreePhaseLocalizer.localize(ws.ws, query_or_traceback=objective, top_k_files=2, window=8)
+                loc = AgentlessThreePhaseLocalizer().localize(ws.ws, query_or_traceback=objective, top_k_files=2, window=8)
                 top_files = [f.get("file") for f in (loc.get("phase1_ranked_files") or [])[:2] if f.get("file")]
                 if top_files:
                     task += f"ZERO_TOKEN_FAULT_LOCALIZER_HINTS: suspicious_files={top_files}\n"
@@ -880,6 +880,13 @@ class AgentLoop:
                     {"turn": turn, "stage": cur_stage, "requested_provider": turn_provider or "auto"},
                 ) as _llm_span:
                     if event_bus is not None and hasattr(self.llm, "chat_stream"):
+                        def _emit_stream_delta(delta: str, _t: int = turn) -> None:
+                            bus.emit(
+                                AGUIEventType.TEXT_MESSAGE_CONTENT,
+                                messageId=f"msg-{_t}",
+                                delta=delta,
+                            )
+
                         if native_tools_active and native_tools:
                             resp = self.llm.chat_stream(
                                 messages,
@@ -891,11 +898,7 @@ class AgentLoop:
                                 tool_choice="auto",
                                 enable_prompt_cache=True,
                                 reasoning_effort=effective_reasoning,
-                                on_delta=lambda d, _t=turn: bus.emit(
-                                    AGUIEventType.TEXT_MESSAGE_CONTENT,
-                                    messageId=f"msg-{_t}",
-                                    delta=d,
-                                ),
+                                on_delta=_emit_stream_delta,
                             )
                         else:
                             resp = self.llm.chat_stream(
@@ -904,11 +907,7 @@ class AgentLoop:
                                 temperature=0.2,
                                 json_mode=True,
                                 prefer=turn_provider,
-                                on_delta=lambda d, _t=turn: bus.emit(
-                                    AGUIEventType.TEXT_MESSAGE_CONTENT,
-                                    messageId=f"msg-{_t}",
-                                    delta=d,
-                                ),
+                                on_delta=_emit_stream_delta,
                             )
                     else:
                         if native_tools_active and native_tools:
@@ -1038,7 +1037,19 @@ class AgentLoop:
                     thought_text = str(action.get("thought", ""))
                 except ValueError as exc:
                     parse_failures += 1
-                    messages.append({"role": "user", "content": f"PROTOCOL ERROR: {exc}. Reply with a tool call or exactly one JSON object."})
+                    if native_tools_active and resp.text and resp.text.strip():
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    "You replied in plain text without invoking a tool. "
+                                    "Call the `finish` tool with your `summary` if the task is complete, "
+                                    "or invoke the next tool directly."
+                                ),
+                            }
+                        )
+                    else:
+                        messages.append({"role": "user", "content": f"PROTOCOL ERROR: {exc}. Reply with a tool call or exactly one JSON object."})
                     if parse_failures >= 4:
                         stop_reason = "protocol_failures"
                         break
@@ -1097,14 +1108,14 @@ class AgentLoop:
                         try:
                             self.assert_tool_allowed_in_mode(tool, execution_mode)
                             breaker.record_and_check(tool, args)
-                            call_args = self._prepare_args(tool, args, ws)
-                            job["call_args"] = call_args
-                            pre_dec = self.hook_engine.run_pre(tool, call_args, ws.ws)
+                            par_call_args = self._prepare_args(tool, args, ws)
+                            job["call_args"] = par_call_args
+                            pre_dec = self.hook_engine.run_pre(tool, par_call_args, ws.ws)
                             if not pre_dec.allowed:
                                 job["ok"], job["obs"] = False, {"error": pre_dec.reason, "blocked_by_hook": True}
                             else:
                                 if tool in ("read_file", "search", "repo_map"):
-                                    ck = json.dumps([tool, call_args], sort_keys=True, default=str)
+                                    ck = json.dumps([tool, par_call_args], sort_keys=True, default=str)
                                     job["cache_key"] = ck
                                     hit = read_cache.lookup(ck)
                                     if hit.get("cache_hit") and isinstance(hit.get("response"), dict):
@@ -1114,7 +1125,7 @@ class AgentLoop:
                                 if job["obs"] is None:
                                     job["step_id"] = (
                                         f"t{turn}-{sub_idx}-"
-                                        f"{hashlib.sha256(json.dumps([tool, call_args], sort_keys=True, default=str).encode()).hexdigest()[:10]}"
+                                        f"{hashlib.sha256(json.dumps([tool, par_call_args], sort_keys=True, default=str).encode()).hexdigest()[:10]}"
                                     )
                         except RepeatToolLoopError as exc:
                             job["ok"], job["obs"] = False, {"error": f"{exc}. Change strategy."}
@@ -1157,16 +1168,16 @@ class AgentLoop:
 
                     for j in prepared_jobs:
                         tool = j["tool"]
-                        call_args = j["call_args"]
+                        j_call_args = j["call_args"]
                         ok, obs = j["ok"], j["obs"]
                         if j["cache_key"] is not None and isinstance(obs, dict) and not obs.get("error") and not obs.get("simhash_cache_hit"):
                             read_cache.put(j["cache_key"], dict(obs))
-                        if isinstance(obs, dict) and call_args is not None:
+                        if isinstance(obs, dict) and j_call_args is not None:
                             try:
-                                post_notes = self.hook_engine.run_post(tool, call_args, obs, ws.ws)
+                                post_notes = self.hook_engine.run_post(tool, j_call_args, obs, ws.ws)
                                 if post_notes:
                                     obs["hook_annotations"] = post_notes
-                                guard_dec = self.hook_engine.run_output_guardrails(tool, call_args, obs, ws.ws)
+                                guard_dec = self.hook_engine.run_output_guardrails(tool, j_call_args, obs, ws.ws)
                                 if guard_dec.redacted_obs is not None:
                                     obs = guard_dec.redacted_obs
                                 if guard_dec.behavior == "reject_content":
@@ -1176,7 +1187,7 @@ class AgentLoop:
                             except ToolGuardrailTripwireError:
                                 raise
                         ok, chunk = _finalize_tool_result(
-                            j["sub_idx"], tool, j["args"], j["tc_id"], call_args, ok, obs, len(batch)
+                            j["sub_idx"], tool, j["args"], j["tc_id"], j_call_args, ok, obs, len(batch)
                         )
                         turn_tools_executed += 1
                         if ok:
@@ -1259,7 +1270,8 @@ class AgentLoop:
                             if not schema_err:
                                 structured_output = candidate_out
                         try:
-                            c = float(args.get("confidence"))
+                            raw_conf = args.get("confidence")
+                            c = float(raw_conf) if raw_conf is not None else -1.0
                             confidence = c if 0.0 <= c <= 1.0 else None
                         except (TypeError, ValueError):
                             confidence = None
@@ -1312,7 +1324,8 @@ class AgentLoop:
 
                     # --- Dynamic Tool Discovery (`request_tools`) ---
                     if tool == "request_tools":
-                        req_list = args.get("tools") if isinstance(args.get("tools"), list) else []
+                        raw_req = args.get("tools")
+                        req_list: List[Any] = list(raw_req) if isinstance(raw_req, list) else []
                         req_query = str(args.get("query") or "").strip()
                         existing_native = [
                             str((s.get("function") or {}).get("name") or "")
@@ -1412,7 +1425,7 @@ class AgentLoop:
                     )
 
                     ok, obs = True, None
-                    call_args = None
+                    call_args: Optional[Dict[str, Any]] = None
                     event_stream_buf.append({"kind": "action", "turn": turn, "tool": tool, "args": args})
 
                     # v8.0 Dynamic first-class MCP tool dispatch (`mcp__<server>__<tool>`)
@@ -1622,6 +1635,13 @@ class AgentLoop:
             )
             if edit_nudge:
                 stuck_note = f"{stuck_note}\n{edit_nudge}".strip() if stuck_note else edit_nudge
+            if max_turns >= 4 and turn >= max_turns - 2 and turn < max_turns:
+                rem_turns = max_turns - turn
+                budget_nudge = (
+                    f"[TURN_BUDGET_WARNING: Turn {turn}/{max_turns} complete ({rem_turns} turn(s) left). "
+                    "Finalize edits, verify your changes, and call `finish` now.]"
+                )
+                stuck_note = f"{stuck_note}\n{budget_nudge}".strip() if stuck_note else budget_nudge
 
             if used_native_tool_turn:
                 for t_name, _t_args, t_cid in batch:

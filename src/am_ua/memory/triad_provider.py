@@ -424,11 +424,12 @@ class TriadMemoryProvider(MemoryProvider):
         if self.procedural_notes.delete_note(memory_id_or_key):
             return {"ok": True, "deleted_kind": "procedural_note", "id": memory_id_or_key}
         try:
-            atoms = self.msea._load()
+            msea_any: Any = self.msea
+            atoms = msea_any._load()
             before = len(atoms)
             kept = [a for a in atoms if str(a.get("id")) != memory_id_or_key and str(a.get("factKey")) != memory_id_or_key]
             if len(kept) < before:
-                self.msea._save(kept)
+                msea_any._save(kept)
                 return {"ok": True, "deleted_kind": "msea_atom", "id": memory_id_or_key}
         except Exception:
             pass

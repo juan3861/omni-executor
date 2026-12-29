@@ -152,7 +152,8 @@ class SetOfMarkGrounder:
                     bmp = win32ui.CreateBitmap()
                     bmp.CreateCompatibleBitmap(mfc, w, h)
                     save.SelectObject(bmp)
-                    if ctypes.windll.user32.PrintWindow(hwnd, save.GetSafeHdc(), 2):
+                    windll_p: Any = getattr(ctypes, "windll", None)
+                    if windll_p is not None and windll_p.user32.PrintWindow(hwnd, save.GetSafeHdc(), 2):
                         return Image.frombuffer("RGB", (w, h), bmp.GetBitmapBits(True), "raw", "BGRX", 0, 1)
                 finally:
                     try:
@@ -177,13 +178,15 @@ class SetOfMarkGrounder:
 
         scr_w, scr_h = get_screen_resolution()
         try:
-            ctypes.windll.ole32.CoInitialize(None)
+            windll_u: Any = getattr(ctypes, "windll", None)
+            if windll_u is not None:
+                windll_u.ole32.CoInitialize(None)
             import uiautomation as auto
             auto.SetGlobalSearchTimeout(1.0)
             if hwnd_root:
                 root_ctrl = auto.ControlFromHandle(int(hwnd_root))
             else:
-                fg_hwnd = ctypes.windll.user32.GetForegroundWindow()
+                fg_hwnd = windll_u.user32.GetForegroundWindow() if windll_u is not None else 0
                 root_ctrl = auto.ControlFromHandle(fg_hwnd) if fg_hwnd else auto.GetRootControl()
             if not root_ctrl:
                 root_ctrl = auto.GetRootControl()
@@ -357,6 +360,7 @@ class SetOfMarkGrounder:
         # 3. Render Set-of-Mark (SoM) overlay onto image copy
         annotated = image.copy().convert("RGB")
         draw = ImageDraw.Draw(annotated)
+        font: Any
         try:
             font = ImageFont.truetype("arial.ttf", 13)
         except Exception:

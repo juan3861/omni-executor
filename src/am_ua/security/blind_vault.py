@@ -52,8 +52,11 @@ class BlindSecretVault:
     _ENTROPY = b"OmniExecutor_BlindSecretVault_v14"
 
     def __init__(self, vault_path: Optional[Path | str] = None) -> None:
-        base = resolve_omni_temp_dir("blind_vault") if vault_path is None else None
-        self.vault_path = Path(vault_path or (base / "vault.json")).resolve()
+        self.vault_path = (
+            Path(vault_path).resolve()
+            if vault_path is not None
+            else (resolve_omni_temp_dir("blind_vault") / "vault.json").resolve()
+        )
         self.vault_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._data: Dict[str, Any] = self._load()
@@ -174,8 +177,8 @@ class BlindSecretVault:
                 alias=clean_alias,
                 kind=norm_kind,
                 allowed_domains=doms,
-                masked_preview=entry["masked_preview"],
-                notes=entry["notes"],
+                masked_preview=str(entry["masked_preview"]),
+                notes=str(entry["notes"]),
                 created_at=created_at,
                 updated_at=now,
             )

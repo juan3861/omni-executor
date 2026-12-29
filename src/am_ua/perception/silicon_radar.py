@@ -208,8 +208,8 @@ class SiliconProjectRadar:
         for d_rel in sorted(dir_groups.keys())[:24]:
             sig = ",".join(f"{e[1:] if e.startswith('.') else e}*{c}" for e, c in dir_groups[d_rel].most_common(5))
             ucip_lines.append(f"/{'' if d_rel == '.' else d_rel}[{sig}]")
-        parasite_list = [
-            {"path": k, "bytes": v}
+        parasite_list: List[Dict[str, Any]] = [
+            {"path": k, "bytes": int(v)}
             for k, v in sorted(parasites.items(), key=lambda x: x[1], reverse=True)
         ]
         if parasite_list:

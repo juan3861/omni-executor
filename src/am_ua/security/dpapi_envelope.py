@@ -89,7 +89,9 @@ class WindowsDPAPIProvider:
         ent_blob = _DATA_BLOB(len(entropy), ent_buf)
         out_blob = _DATA_BLOB()
 
-        ok = ctypes.windll.crypt32.CryptProtectData(
+        _windll: Any = getattr(ctypes, "windll")
+        _win_err: Any = getattr(ctypes, "WinError")
+        ok = _windll.crypt32.CryptProtectData(
             ctypes.byref(in_blob),
             "AetherMindUniversalAgentKey",
             ctypes.byref(ent_blob),
@@ -99,11 +101,11 @@ class WindowsDPAPIProvider:
             ctypes.byref(out_blob),
         )
         if not ok:
-            raise ctypes.WinError()
+            raise _win_err()
         try:
             return ctypes.string_at(out_blob.pbData, out_blob.cbData)
         finally:
-            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+            _windll.kernel32.LocalFree(out_blob.pbData)
 
     @classmethod
     def unprotect(cls, ciphertext: bytes, entropy: bytes = b"AetherMind_UA_v1") -> bytes:
@@ -126,7 +128,9 @@ class WindowsDPAPIProvider:
         ent_blob = _DATA_BLOB(len(entropy), ent_buf)
         out_blob = _DATA_BLOB()
 
-        ok = ctypes.windll.crypt32.CryptUnprotectData(
+        _windll_u: Any = getattr(ctypes, "windll")
+        _win_err_u: Any = getattr(ctypes, "WinError")
+        ok = _windll_u.crypt32.CryptUnprotectData(
             ctypes.byref(in_blob),
             None,
             ctypes.byref(ent_blob),
@@ -136,11 +140,11 @@ class WindowsDPAPIProvider:
             ctypes.byref(out_blob),
         )
         if not ok:
-            raise ctypes.WinError()
+            raise _win_err_u()
         try:
             return ctypes.string_at(out_blob.pbData, out_blob.cbData)
         finally:
-            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+            _windll_u.kernel32.LocalFree(out_blob.pbData)
 
     @classmethod
     def load_or_create_master_key(cls, key_file: Optional[Path | str] = None) -> bytes:

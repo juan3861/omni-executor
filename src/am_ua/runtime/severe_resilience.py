@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -346,7 +347,7 @@ class SevereFailureResilienceSuite:
         timed_out = False
         try:
             subprocess.run(
-                [os.sys.executable, "-c", "import time\nwhile True: time.sleep(0.1)"],
+                [sys.executable, "-c", "import time\nwhile True: time.sleep(0.1)"],
                 cwd=str(work),
                 timeout=1.2,
                 capture_output=True,

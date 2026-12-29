@@ -65,7 +65,7 @@ class OMHMaestroBridge:
                     gw_pkg.__path__ = [str(gw_dir)]
                     sys.modules["gateway"] = gw_pkg
         from gateway import session_context  # type: ignore[import-not-found]
-        from tools import registry  # type: ignore[import-not-found]
+        from tools import registry  # type: ignore[import-not-found,attr-defined]
 
         t1 = session_context._SESSION_ID.set(session_id)
         t2 = session_context._BROWSER_CONTROL_PRINCIPAL.set(principal)

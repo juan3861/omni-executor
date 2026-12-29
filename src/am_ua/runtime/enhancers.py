@@ -341,10 +341,12 @@ class SymbolicPreLLMBypass:
             if isinstance(node, ast.BinOp) and type(node.op) in cls.SAFE_OPERATORS:
                 left = _eval_node(node.left)
                 right = _eval_node(node.right)
-                return cls.SAFE_OPERATORS[type(node.op)](left, right)
+                bin_fn: Any = cls.SAFE_OPERATORS[type(node.op)]
+                return bin_fn(left, right)
             if isinstance(node, ast.UnaryOp) and type(node.op) in cls.SAFE_OPERATORS:
                 operand = _eval_node(node.operand)
-                return cls.SAFE_OPERATORS[type(node.op)](operand)
+                un_fn: Any = cls.SAFE_OPERATORS[type(node.op)]
+                return un_fn(operand)
             raise ValueError("Non-symbolic node detected")
 
         t0 = time.perf_counter()

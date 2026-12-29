@@ -357,9 +357,10 @@ class BackgroundProcessManager:
 
         pid_key = str(args.get("process_id") or "").strip()
         with self._lock:
-            mp = self._procs.get(pid_key)
-        if mp is None:
+            mp_opt = self._procs.get(pid_key)
+        if mp_opt is None:
             return {"ok": False, "error": f"Unknown process_id '{pid_key}'"}
+        mp = mp_opt
 
         if action == "poll":
             return self._poll_payload(mp, mark_read=True)

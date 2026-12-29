@@ -206,33 +206,35 @@ class MnemosBiTemporalAdapter:
             fh = self._lock_path.open("a+b")
             locked_msvcrt = False
             locked_fcntl = False
+            msvcrt_mod: Any = msvcrt
+            fcntl_mod: Any = fcntl
             try:
-                if msvcrt is not None:
+                if msvcrt_mod is not None:
                     deadline = time.monotonic() + 30.0
                     while True:
                         try:
                             fh.seek(0)
-                            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                            msvcrt_mod.locking(fh.fileno(), msvcrt_mod.LK_NBLCK, 1)
                             locked_msvcrt = True
                             break
                         except OSError:
                             if time.monotonic() >= deadline:
                                 raise TimeoutError(f"Timed out acquiring Mnemos lock {self._lock_path}")
                             time.sleep(0.015)
-                elif fcntl is not None:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                elif fcntl_mod is not None:
+                    fcntl_mod.flock(fh.fileno(), fcntl_mod.LOCK_EX)
                     locked_fcntl = True
                 yield
             finally:
-                if locked_msvcrt and msvcrt is not None:
+                if locked_msvcrt and msvcrt_mod is not None:
                     try:
                         fh.seek(0)
-                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                        msvcrt_mod.locking(fh.fileno(), msvcrt_mod.LK_UNLCK, 1)
                     except OSError:
                         pass
-                if locked_fcntl and fcntl is not None:
+                if locked_fcntl and fcntl_mod is not None:
                     try:
-                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                        fcntl_mod.flock(fh.fileno(), fcntl_mod.LOCK_UN)
                     except OSError:
                         pass
                 fh.close()

@@ -190,8 +190,10 @@ class DesktopProcessWindowOrgan:
                     win32gui.SetForegroundWindow(hwnd)
                 except Exception:
                     # Fallback trick: send Alt key tap via ctypes to unlock SetForegroundWindow
-                    ctypes.windll.user32.keybd_event(0x12, 0, 0, 0)
-                    ctypes.windll.user32.keybd_event(0x12, 0, 2, 0)
+                    windll: Any = getattr(ctypes, "windll", None)
+                    if windll is not None:
+                        windll.user32.keybd_event(0x12, 0, 0, 0)
+                        windll.user32.keybd_event(0x12, 0, 2, 0)
                     try:
                         win32gui.SetForegroundWindow(hwnd)
                     except Exception:

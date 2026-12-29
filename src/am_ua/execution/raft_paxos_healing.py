@@ -542,7 +542,7 @@ class DeterministicPaxosSynod:
             if "proposal_number" in raw
             else (raw.get("ballot") if "ballot" in raw else raw.get("n", idx + 1))
         )
-        ballot_n = int(raw_n)
+        ballot_n = int(raw_n if raw_n is not None else (idx + 1))
         if "value" in raw:
             value = raw["value"]
         elif "v" in raw:

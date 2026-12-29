@@ -431,14 +431,17 @@ class SubAgentSessionBus:
         """Process an Agent2Agent (A2A) JSON-RPC 2.0 request (`agent/card`, `tasks/send`, `tasks/get`, `tasks/cancel`)."""
         req_id = request.get("id", "1")
         method = str(request.get("method", "")).strip()
-        params = request.get("params") if isinstance(request.get("params"), dict) else {}
+        raw_params = request.get("params")
+        params: Dict[str, Any] = dict(raw_params) if isinstance(raw_params, dict) else {}
 
         if method in ("agent/card", "agent/authenticatedExtendedCard"):
             return {"jsonrpc": "2.0", "id": req_id, "result": self.get_agent_card()}
 
         if method == "tasks/send":
-            msg = params.get("message") if isinstance(params.get("message"), dict) else {}
-            parts = msg.get("parts") if isinstance(msg.get("parts"), list) else []
+            raw_msg = params.get("message")
+            msg: Dict[str, Any] = dict(raw_msg) if isinstance(raw_msg, dict) else {}
+            raw_parts = msg.get("parts")
+            parts: List[Any] = list(raw_parts) if isinstance(raw_parts, list) else []
             texts = [str(p.get("text", "")) for p in parts if isinstance(p, dict) and p.get("text")]
             objective = "\n".join(texts).strip() or str(params.get("objective", "")).strip()
             if not objective:
@@ -462,24 +465,24 @@ class SubAgentSessionBus:
 
         if method == "tasks/get":
             tid = str(params.get("id") or params.get("session_id") or "").strip()
-            sess = self.get_session(tid)
-            if sess is None:
+            sess_get = self.get_session(tid)
+            if sess_get is None:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32001, "message": f"Task '{tid}' not found"}}
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
                     "id": tid,
-                    "status": {"state": str(sess["status"]).lower()},
-                    "session": sess,
+                    "status": {"state": str(sess_get["status"]).lower()},
+                    "session": sess_get,
                     "messages": self.read_inbox(tid),
                 },
             }
 
         if method == "tasks/cancel":
             tid = str(params.get("id") or params.get("session_id") or "").strip()
-            sess = self.get_session(tid)
-            if sess is None:
+            sess_can = self.get_session(tid)
+            if sess_can is None:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32001, "message": f"Task '{tid}' not found"}}
             with self._db_lock, self._connect() as conn:
                 conn.execute(
@@ -620,7 +623,8 @@ class SubAgentSessionBus:
             try:
                 from am_ua.governance.homeostasis import _sample_windows_ram
 
-                avail_ram_mb, _ = _sample_windows_ram()
+                ram_info = _sample_windows_ram()
+                avail_ram_mb = float(ram_info.get("avail_phys_bytes", 6144 * 1024**2)) / (1024.0**2)
             except Exception:
                 avail_ram_mb = 6144.0
         usable_mb = max(0.0, float(avail_ram_mb) - 2560.0)

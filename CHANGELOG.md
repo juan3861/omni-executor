@@ -3,6 +3,22 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [16.6.0] - 2026-12-29
+
+### Added
+- **100% Full-Package Cross-Platform Strict `mypy` Gate (85 → 141 / 141 Source Files)**:
+  - Eliminated all 189 remaining static typing errors across all 42 legacy modules; CI now enforces `mypy --ignore-missing-imports --follow-imports=silent src/am_ua` across 100% of the package on both Linux (`ubuntu-latest`) and Windows (`windows-latest`).
+- **`AgentLoop` Turn-Budget Warning & Native Plain-Text Completion Recovery** (`src/am_ua/execution/agent_loop.py`):
+  - Injects `[TURN_BUDGET_WARNING]` when `<= 2` turns remain and provides direct native-tool `finish` guidance when a native-tool model emits plain text instead of a tool call.
+  - Combined with unambiguous task specs in `eval_task_packs.py`, lifted the live 10-task Terminal-Bench + SWE-bench benchmark from **8/10 (`80.0%`)** to **10/10 (`100.0% pass@1` at `$0.00`, `-22.0%` tokens per resolved task, `0` regressions)**.
+
+### Fixed
+- **5 Real Latent Runtime Bugs Caught by 100% Static Typing**:
+  - `agent_loop.py` & `deterministic_matrix_v70.py`: fixed missing `()` instantiation in `AgentlessThreePhaseLocalizer().localize(...)` (previously silently swallowed on every bug-fix turn-0 hint & `swebench_instance_preflight` rail).
+  - `subagent_bus.py`: fixed `compute_adaptive_worker_limit()` unpacking the 4-key dict from `_sample_windows_ram()` into 2 variables (previously always hitting `except` fallback).
+  - `offloader_radar_ops.py`: fixed `pc.list_windows(...)` → `pc.window_organ.list_windows(title_filter=...)`.
+  - `severe_resilience.py`: fixed `os.sys.executable` → `sys.executable`.
+
 ## [16.5.0] - 2026-12-28
 
 ### Added

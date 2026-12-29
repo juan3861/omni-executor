@@ -167,7 +167,8 @@ def _probe_mutated_edge_bugs(ws: Path, mutated_py_files: List[str]) -> List[Dict
             fn = getattr(mod, fn_name, None)
             if not callable(fn):
                 continue
-            for probe_in in ([], "", {}):
+            probe_inputs: tuple[Any, ...] = ([], "", {})
+            for probe_in in probe_inputs:
                 try:
                     fn(probe_in)
                 except (AttributeError, NameError, UnboundLocalError) as exc:
@@ -275,7 +276,8 @@ def validate_output_schema(value: Any, schema: Dict[str, Any]) -> Optional[str]:
     if expected_type in type_map:
         if expected_type == "integer" and isinstance(value, bool):
             return "expected integer, got bool"
-        if not isinstance(value, type_map[expected_type]):
+        expected_cls: Any = type_map[expected_type]
+        if not isinstance(value, expected_cls):
             return f"expected {expected_type}, got {type(value).__name__}"
     if isinstance(value, dict):
         for req_key in schema.get("required") or ():

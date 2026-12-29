@@ -56,6 +56,10 @@ except ImportError:  # optional desktop visual extra (`pillow`)
 from am_ua.governance.seal_guard import ConstitutionalViolationError
 
 
+def _windll() -> Any:
+    return getattr(ctypes, "windll")
+
+
 class _Win32InputShim:
     """Pure Win32 ctypes fallback when pyautogui/pyscreeze/cv2 cannot import (e.g. NumPy 2.x)."""
 
@@ -81,13 +85,13 @@ class _Win32InputShim:
     @staticmethod
     def moveTo(x: int, y: int, duration: float = 0.0) -> None:
         if os.name == "nt":
-            ctypes.windll.user32.SetCursorPos(int(x), int(y))
+            _windll().user32.SetCursorPos(int(x), int(y))
 
     @classmethod
     def click(cls, x: int, y: int, button: str = "left") -> None:
         if os.name != "nt":
             return
-        u32 = ctypes.windll.user32
+        u32 = _windll().user32
         u32.SetCursorPos(int(x), int(y))
         down, up = (0x0008, 0x0010) if button == "right" else (0x0002, 0x0004)
         u32.mouse_event(down, 0, 0, 0, 0)
@@ -109,7 +113,7 @@ class _Win32InputShim:
             return
         vk = cls._vk(key)
         if vk:
-            u32 = ctypes.windll.user32
+            u32 = _windll().user32
             u32.keybd_event(vk, 0, 0, 0)
             u32.keybd_event(vk, 0, 2, 0)
 
@@ -117,7 +121,7 @@ class _Win32InputShim:
     def hotkey(cls, *keys: str) -> None:
         if os.name != "nt":
             return
-        u32 = ctypes.windll.user32
+        u32 = _windll().user32
         vks = [cls._vk(k) for k in keys if cls._vk(k)]
         for vk in vks:
             u32.keybd_event(vk, 0, 0, 0)
@@ -127,7 +131,7 @@ class _Win32InputShim:
     @staticmethod
     def scroll(clicks: int) -> None:
         if os.name == "nt":
-            ctypes.windll.user32.mouse_event(0x0800, 0, 0, int(clicks) * 120, 0)
+            _windll().user32.mouse_event(0x0800, 0, 0, int(clicks) * 120, 0)
 
 
 def _get_gui_input_backend() -> Any:
@@ -148,7 +152,7 @@ def ensure_windows_input_desktop() -> bool:
     if os.name != "nt":
         return False
     try:
-        u32 = ctypes.windll.user32
+        u32 = _windll().user32
         u32.SetProcessDPIAware()
         if os.environ.get("AM_UA_KEEP_CURRENT_DESKTOP") == "1":
             return True
@@ -182,7 +186,7 @@ def get_screen_resolution() -> Tuple[int, int]:
     ensure_windows_input_desktop()
     if os.name == "nt":
         try:
-            u32 = ctypes.windll.user32
+            u32 = _windll().user32
             w = int(u32.GetSystemMetrics(0))
             h = int(u32.GetSystemMetrics(1))
             if w > 0 and h > 0:
@@ -361,8 +365,8 @@ class TransactionalClipboard:
     def get_text() -> str:
         """Read current Unicode text from the Windows clipboard."""
         if os.name == "nt":
-            u32 = ctypes.windll.user32
-            k32 = ctypes.windll.kernel32
+            u32 = _windll().user32
+            k32 = _windll().kernel32
             u32.OpenClipboard.argtypes = [wintypes.HWND]
             u32.OpenClipboard.restype = wintypes.BOOL
             u32.GetClipboardData.argtypes = [wintypes.UINT]
@@ -401,8 +405,8 @@ class TransactionalClipboard:
         """Write Unicode text into the Windows clipboard with Mojibake repair."""
         clean = fix_mangled_string(str(text))
         if os.name == "nt":
-            u32 = ctypes.windll.user32
-            k32 = ctypes.windll.kernel32
+            u32 = _windll().user32
+            k32 = _windll().kernel32
             u32.OpenClipboard.argtypes = [wintypes.HWND]
             u32.OpenClipboard.restype = wintypes.BOOL
             u32.EmptyClipboard.argtypes = []

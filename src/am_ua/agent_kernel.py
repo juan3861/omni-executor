@@ -711,7 +711,7 @@ class AetherMindUniversalAgent:
                 "homeostasis_healthy": homeo.healthy,
                 "safe_temp_dir": homeo.safe_temp_dir,
                 "f_drive_free_gb": round(
-                    homeo.volumes.get("F:", None).free_bytes / (1024**3), 2
+                    homeo.volumes["F:"].free_bytes / (1024**3), 2
                 )
                 if "F:" in homeo.volumes
                 else None,

@@ -908,11 +908,16 @@ class WorkspaceTools:
             }
 
         raw_vars = args.get("variables")
-        if not isinstance(raw_vars, dict):
-            raw_vars = args.get("vars") if isinstance(args.get("vars"), dict) else {}
+        clean_vars: Dict[str, Any]
+        if isinstance(raw_vars, dict):
+            clean_vars = dict(raw_vars)
+        elif isinstance(args.get("vars"), dict):
+            clean_vars = dict(args["vars"])
+        else:
+            clean_vars = {}
         return DEFAULT_PLAYBOOK_ENGINE.execute(
             playbook_name,
-            dict(raw_vars),
+            clean_vars,
             self,
             prepare_args_fn=self._prepare_playbook_args,
         )

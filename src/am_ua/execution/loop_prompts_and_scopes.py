@@ -250,7 +250,7 @@ def rank_tools_for_objective(
         elif "core_code" not in chosen and fam_scores[0][0] < 2.0:
             chosen.append("core_code")
         selected_families = chosen[: max(1, int(max_families))]
-        pool_set = set()
+        pool_set: set[str] = set()
         for fam in selected_families:
             pool_set.update(TOOL_FAMILIES.get(fam, ()))
         candidates = [t for t in all_tools if t in pool_set]
@@ -279,13 +279,13 @@ def rank_tools_for_objective(
     max_logit = max(logits.values(), default=0.0)
     exp_scores = {t: math.exp(val - max_logit) for t, val in logits.items()}
     denom = sum(exp_scores.values()) or 1.0
-    probs = sorted(
+    probs: List[Dict[str, Any]] = sorted(
         ({"tool": t, "probability": round(exp_scores[t] / denom, 4)} for t in candidates),
-        key=lambda item: item["probability"],
+        key=lambda item: float(item["probability"]),
         reverse=True,
     )
     floor = max(0.0, float(min_probability))
-    filtered = [item for item in probs if item["probability"] >= floor or item["tool"] == "finish"]
+    filtered = [item for item in probs if float(item["probability"]) >= floor or item["tool"] == "finish"]
     return {
         "strategy": norm_strategy,
         "role": norm_role,

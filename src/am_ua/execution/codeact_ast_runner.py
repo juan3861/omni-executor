@@ -111,7 +111,7 @@ class CodeActASTSandbox:
 
     def _interpret_slice(self, node: ast.AST, env: Dict[str, Any]) -> Any:
         if hasattr(ast, "Index") and isinstance(node, ast.Index):
-            return self._interpret_expr(node.value, env)
+            return self._interpret_expr(getattr(node, "value"), env)
         if isinstance(node, ast.Slice):
             lower = self._interpret_expr(node.lower, env) if node.lower is not None else None
             upper = self._interpret_expr(node.upper, env) if node.upper is not None else None

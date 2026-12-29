@@ -268,7 +268,7 @@ def off_windows_system_rail(
 
             pc = PCAutomationEngine()
             if act == "windows":
-                return {"ok": True, "backend": "win32_uia", "sub_action": act, "windows": pc.list_windows(filter_text=target)[:40]}
+                return {"ok": True, "backend": "win32_uia", "sub_action": act, "windows": pc.window_organ.list_windows(title_filter=target or "")[:40]}
             if act == "processes":
                 return {"ok": True, "backend": "win32_proc", "sub_action": act, "processes": pc.window_organ.list_processes(name_filter=target)[:40]}
             if act == "port_owner" and port is not None:

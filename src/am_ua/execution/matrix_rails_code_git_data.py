@@ -253,7 +253,7 @@ def execute_code_git_data(
 
     if rail_name == "constant_folding_optimizer":
         expr_str = str(args.get("expression") or "2 * 1024 * 1024 + 512")
-        tree = ast.parse(expr_str, mode="eval")
+        expr_tree = ast.parse(expr_str, mode="eval")
 
         def _fold(n: ast.AST) -> Any:
             if isinstance(n, ast.Expression):
@@ -262,12 +262,12 @@ def execute_code_git_data(
                 return n.value
             if isinstance(n, ast.BinOp):
                 a, b = _fold(n.left), _fold(n.right)
-                ops = {ast.Add: lambda x, y: x + y, ast.Sub: lambda x, y: x - y, ast.Mult: lambda x, y: x * y, ast.FloorDiv: lambda x, y: x // y}
+                ops: Dict[Any, Any] = {ast.Add: lambda x, y: x + y, ast.Sub: lambda x, y: x - y, ast.Mult: lambda x, y: x * y, ast.FloorDiv: lambda x, y: x // y}
                 if type(n.op) in ops:
                     return ops[type(n.op)](a, b)
             raise ValueError(f"Non-constant node: {type(n).__name__}")
 
-        val = _fold(tree)
+        val = _fold(expr_tree)
         return {"ok": True, "rail": rail_name, "expression": expr_str, "folded_value": val}
 
     if rail_name == "json_to_dataclass_codegen":
@@ -295,8 +295,8 @@ def execute_code_git_data(
             return {"ok": not risky, "rail": rail_name, "pattern": pattern, "redos_risk": risky}
         for py in _iter_py(ws, target):
             txt = py.read_text(encoding="utf-8", errors="replace")
-            for m in re.finditer(r"re\.compile\(\s*r?['\"]([^'\"]+)['\"]", txt):
-                pat = m.group(1)
+            for rx_m in re.finditer(r"re\.compile\(\s*r?['\"]([^'\"]+)['\"]", txt):
+                pat = rx_m.group(1)
                 if redos_rx.search(pat):
                     findings.append({"file": py.relative_to(ws).as_posix(), "pattern": pat})
         return {"ok": len(findings) == 0, "rail": rail_name, "risky_patterns": findings}
@@ -366,12 +366,12 @@ def execute_code_git_data(
 
     if rail_name == "git_blame_hotspot_analysis":
         proc = subprocess.run(["git", "log", "-n50", "--name-only", "--pretty=format:"], cwd=str(ws), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, check=False)
-        counts: Dict[str, int] = {}
+        file_counts: Dict[str, int] = {}
         for ln in (proc.stdout or "").splitlines():
             f = ln.strip()
             if f:
-                counts[f] = counts.get(f, 0) + 1
-        hotspots = [{"file": k, "commits": c} for k, c in sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:25]]
+                file_counts[f] = file_counts.get(f, 0) + 1
+        hotspots = [{"file": k, "commits": c} for k, c in sorted(file_counts.items(), key=lambda kv: kv[1], reverse=True)[:25]]
         return {"ok": True, "rail": rail_name, "hotspots": hotspots}
 
     if rail_name == "git_large_file_auditor":
@@ -391,16 +391,16 @@ def execute_code_git_data(
     if rail_name == "github_actions_validator":
         wf_dir = ws / ".github" / "workflows"
         workflows: List[Dict[str, Any]] = []
-        issues: List[str] = []
+        wf_issues: List[str] = []
         if wf_dir.is_dir():
             for yml in sorted(wf_dir.glob("*.y*ml")):
                 txt = yml.read_text(encoding="utf-8", errors="replace")
                 has_on = bool(re.search(r"(?m)^on\s*:", txt))
                 has_jobs = bool(re.search(r"(?m)^jobs\s*:", txt))
                 if not (has_on and has_jobs):
-                    issues.append(f"{yml.name}: missing top-level 'on:' or 'jobs:'")
+                    wf_issues.append(f"{yml.name}: missing top-level 'on:' or 'jobs:'")
                 workflows.append({"file": yml.name, "has_on": has_on, "has_jobs": has_jobs})
-        return {"ok": len(issues) == 0, "rail": rail_name, "workflows": workflows, "issues": issues}
+        return {"ok": len(wf_issues) == 0, "rail": rail_name, "workflows": workflows, "issues": wf_issues}
 
     if rail_name == "dockerfile_linter":
         content = str(args.get("dockerfile_content") or "")
@@ -461,9 +461,9 @@ def execute_code_git_data(
         targets: List[str] = []
         if mk.is_file():
             for ln in mk.read_text(encoding="utf-8", errors="replace").splitlines():
-                m = re.match(r"^([a-zA-Z0-9_-]+)\s*:", ln)
-                if m and m.group(1) != ".PHONY":
-                    targets.append(m.group(1))
+                mk_m = re.match(r"^([a-zA-Z0-9_-]+)\s*:", ln)
+                if mk_m and mk_m.group(1) != ".PHONY":
+                    targets.append(mk_m.group(1))
         return {"ok": True, "rail": rail_name, "targets": targets}
 
     # --- DOMAIN C: DATAFRAMES, SQL, FORMATS & INTEGRITY (57-68) ---
@@ -497,7 +497,7 @@ def execute_code_git_data(
                 if req not in data:
                     errors.append(f"Missing required field: '{req}'")
             props = schema.get("properties") or {}
-            t_check = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list, "object": dict}
+            t_check: Dict[str, Any] = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list, "object": dict}
             for k, p_spec in props.items():
                 if k in data and isinstance(p_spec, dict) and p_spec.get("type") in t_check:
                     if not isinstance(data[k], t_check[p_spec["type"]]):
@@ -601,18 +601,18 @@ def execute_code_git_data(
                         unsafe.append(name)
         elif tarfile.is_tarfile(ap):
             with tarfile.open(ap, "r:*") as tf:
-                for m in tf.getmembers():
-                    entries.append(m.name)
-                    if ".." in Path(m.name).parts or m.name.startswith("/"):
-                        unsafe.append(m.name)
+                for tm in tf.getmembers():
+                    entries.append(tm.name)
+                    if ".." in Path(tm.name).parts or tm.name.startswith("/"):
+                        unsafe.append(tm.name)
         return {"ok": len(unsafe) == 0, "rail": rail_name, "entry_count": len(entries), "zip_slip_unsafe": unsafe, "entries": entries[:50]}
 
     if rail_name == "checksum_manifest_generator":
         fp = _safe_path(ws, target)
         files = [fp] if fp.is_file() else _iter_py(ws, target)[:50]
         manifest: Dict[str, str] = {}
-        for f in files:
-            manifest[f.relative_to(ws).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+        for f_path in files:
+            manifest[f_path.relative_to(ws).as_posix()] = hashlib.sha256(f_path.read_bytes()).hexdigest()
         return {"ok": True, "rail": rail_name, "algorithm": "sha256", "file_count": len(manifest), "manifest": manifest}
 
     return None

@@ -448,10 +448,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "route":
         from am_ua.cognition.stage_router import ComplexityQueryAnalyzer, StageSkillHandbook
 
-        comp = ComplexityQueryAnalyzer.analyze(args.query, model_name=args.model)
+        comp_res = ComplexityQueryAnalyzer.analyze(args.query, model_name=args.model)
         hb = StageSkillHandbook()
         rec_prov = hb.select_provider(args.stage, ["groq", "cerebras", "gemini", "openrouter", "ollama"])
-        print(json.dumps({"complexity": comp.to_dict(), "stage": args.stage, "recommended_provider": rec_prov}, indent=2))
+        print(json.dumps({"complexity": comp_res.to_dict(), "stage": args.stage, "recommended_provider": rec_prov}, indent=2))
         return 0
 
     if args.cmd == "evolve-ace":
@@ -620,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "serve":
             from am_ua.runtime.always_on_gateway import AlwaysOnGatewayService, WebhookOutboundAdapter
 
-            adapters = {}
+            adapters: Dict[str, Any] = {}
             if getattr(args, "webhook_url", ""):
                 adapters["webhook"] = WebhookOutboundAdapter(args.webhook_url)
             svc = AlwaysOnGatewayService(db_dir=db_p.parent, worker_id=args.worker_id, adapters=adapters)
@@ -639,28 +639,28 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "a2a-serve":
         from am_ua.execution.a2a_protocol import AgentCard, OmniA2AServer
-        srv = OmniA2AServer(card=AgentCard(url=f"http://{args.host}:{args.port}"))
+        a2a_srv = OmniA2AServer(card=AgentCard(url=f"http://{args.host}:{args.port}"))
         if args.card_only:
-            print(json.dumps(srv.get_agent_card(), indent=2, ensure_ascii=False))
+            print(json.dumps(a2a_srv.get_agent_card(), indent=2, ensure_ascii=False))
             return 0
         tok = args.auth_token or os.environ.get("OMNI_RPC_TOKEN")
-        srv.serve_http(host=args.host, port=args.port, auth_token=tok)
+        a2a_srv.serve_http(host=args.host, port=args.port, auth_token=tok)
         return 0
     if args.cmd == "mcp-serve":
         from am_ua.execution.acp_adapter import StreamableHTTPJsonRpcServer
         from am_ua.execution.mcp_federation import AetherMindMCPServer
         from am_ua.security.agent_shield import AgentShieldAuditor
         agent = AetherMindUniversalAgent()
-        srv = AetherMindMCPServer(
+        mcp_srv = AetherMindMCPServer(
             pc_engine=agent.pc_automation,
             skill_forge=agent.skill_forge,
             security_auditor=AgentShieldAuditor(),
         )
         if getattr(args, "http_port", None):
             tok = getattr(args, "auth_token", None) or os.environ.get("OMNI_RPC_TOKEN")
-            StreamableHTTPJsonRpcServer(srv.handle_jsonrpc_message, port=args.http_port, auth_token=tok, server_name="omni-mcp").start()
+            StreamableHTTPJsonRpcServer(mcp_srv.handle_jsonrpc_message, port=args.http_port, auth_token=tok, server_name="omni-mcp").start()
         else:
-            srv.serve_stdio()
+            mcp_srv.serve_stdio()
         return 0
 
     if args.cmd == "acp-serve":
@@ -676,9 +676,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "shield":
         from am_ua.security.agent_shield import AgentShieldAuditor
-        rep = AgentShieldAuditor().scan_directory(args.target)
-        print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
-        return 0 if rep.passed else 1
+        shield_rep = AgentShieldAuditor().scan_directory(args.target)
+        print(json.dumps(shield_rep.to_dict(), indent=2, ensure_ascii=False))
+        return 0 if shield_rep.passed else 1
 
     if args.cmd == "det":
         from am_ua.execution.deterministic_offloader import DeterministicTaskOffloader

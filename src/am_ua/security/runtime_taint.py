@@ -213,7 +213,7 @@ class SSRFValidator:
             try:
                 infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
                 for info in infos:
-                    addr = info[4][0]
+                    addr = str(info[4][0])
                     err = cls._is_forbidden_ip(addr)
                     if err:
                         return False, f"DNS resolved to forbidden target ({err})"

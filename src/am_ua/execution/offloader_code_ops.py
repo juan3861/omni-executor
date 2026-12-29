@@ -375,9 +375,9 @@ def off_data_sql_query(
             conn.execute(f'INSERT INTO "{table_name}" VALUES ({placeholders})', vals)
 
     try:
-        cur = conn.execute(q_clean)
-        col_names = [d[0] for d in (cur.description or [])]
-        fetched = [dict(zip(col_names, row)) for row in cur.fetchmany(100)]
+        sql_cur = conn.execute(q_clean)
+        col_names = [d[0] for d in (sql_cur.description or [])]
+        fetched = [dict(zip(col_names, row)) for row in sql_cur.fetchmany(100)]
         return {"ok": True, "backend": "sqlite3_in_memory", "columns": col_names, "row_count": len(fetched), "rows": fetched}
     finally:
         conn.close()

@@ -222,8 +222,8 @@ def execute_v70_60_rail(
                     continue
                 h = hashlib.sha256(blk.encode("utf-8")).hexdigest()[:12]
                 shingles.setdefault(h, []).append(f"{rel}:{i + 1}")
-        dups = [{"hash": k, "locations": locs[:8], "count": len(locs)} for k, locs in shingles.items() if len(locs) > 1]
-        dups.sort(key=lambda x: x["count"], reverse=True)
+        dups: List[Dict[str, Any]] = [{"hash": k, "locations": locs[:8], "count": len(locs)} for k, locs in shingles.items() if len(locs) > 1]
+        dups.sort(key=lambda x: int(x["count"]), reverse=True)
         return {"ok": True, "rail": rail_name, "duplicate_clusters": len(dups), "clones": dups[:25]}
 
     if rail_name == "pyproject_import_drift_audit":
@@ -338,9 +338,9 @@ def execute_v70_60_rail(
 
     if rail_name == "license_sbom_compatibility_gate":
         project_lic = str(args.get("project_license") or "MIT").upper()
-        deps = list(args.get("dependencies") or [{"name": "pytest", "license": "MIT"}])
-        conflicts = [d for d in deps if "MIT" in project_lic and "GPL" in str(d.get("license", "")).upper() and "LGPL" not in str(d.get("license", "")).upper()]
-        sbom = {"bomFormat": "CycloneDX", "specVersion": "1.5", "components": [{"type": "library", "name": d.get("name"), "licenses": [{"license": {"id": d.get("license", "UNKNOWN")}}]} for d in deps]}
+        sbom_deps: List[Dict[str, Any]] = list(args.get("dependencies") or [{"name": "pytest", "license": "MIT"}])
+        conflicts = [d for d in sbom_deps if "MIT" in project_lic and "GPL" in str(d.get("license", "")).upper() and "LGPL" not in str(d.get("license", "")).upper()]
+        sbom = {"bomFormat": "CycloneDX", "specVersion": "1.5", "components": [{"type": "library", "name": d.get("name"), "licenses": [{"license": {"id": d.get("license", "UNKNOWN")}}]} for d in sbom_deps]}
         return {"ok": len(conflicts) == 0, "rail": rail_name, "conflicts": conflicts, "sbom": sbom}
 
     if rail_name == "clean_code_bloat_trimmer":
@@ -351,10 +351,10 @@ def execute_v70_60_rail(
             except SyntaxError:
                 continue
             rel = py.relative_to(ws).as_posix()
-            for node in ast.walk(tree):
-                if isinstance(node, ast.FunctionDef) and len(node.body) == 1 and isinstance(node.body[0], ast.Return):
-                    if isinstance(node.body[0].value, ast.Call):
-                        flags.append({"file": rel, "line": node.lineno, "function": node.name, "kind": "trivial_passthrough"})
+            for ast_node in ast.walk(tree):
+                if isinstance(ast_node, ast.FunctionDef) and len(ast_node.body) == 1 and isinstance(ast_node.body[0], ast.Return):
+                    if isinstance(ast_node.body[0].value, ast.Call):
+                        flags.append({"file": rel, "line": ast_node.lineno, "function": ast_node.name, "kind": "trivial_passthrough"})
         return {"ok": True, "rail": rail_name, "bloat_flags_count": len(flags), "flags": flags[:30]}
 
     # --- TIER M (175-184) ---
@@ -459,16 +459,16 @@ def execute_v70_60_rail(
     if rail_name == "win_path_integrity_auditor":
         raw_paths = os.environ.get("PATH", "").split(os.pathsep)
         missing = [p for p in raw_paths if p and not Path(p).is_dir()]
-        dups = [p for p, c in Counter(raw_paths).items() if c > 1 and p]
-        return {"ok": True, "rail": rail_name, "total_entries": len(raw_paths), "missing_dirs": missing[:25], "duplicate_entries": dups[:25]}
+        dup_paths = [p for p, c in Counter(raw_paths).items() if c > 1 and p]
+        return {"ok": True, "rail": rail_name, "total_entries": len(raw_paths), "missing_dirs": missing[:25], "duplicate_entries": dup_paths[:25]}
 
     if rail_name == "win_file_lock_and_stale_handle_scan":
         stale: List[str] = []
-        for p in ws.rglob("*"):
-            if any(part in _SKIP_DIRS for part in p.parts):
+        for fp_lock in ws.rglob("*"):
+            if any(part in _SKIP_DIRS for part in fp_lock.parts):
                 continue
-            if p.is_file() and (p.suffix in (".lock", ".pid") or p.name.endswith(("-wal", "-shm"))):
-                stale.append(p.relative_to(ws).as_posix())
+            if fp_lock.is_file() and (fp_lock.suffix in (".lock", ".pid") or fp_lock.name.endswith(("-wal", "-shm"))):
+                stale.append(fp_lock.relative_to(ws).as_posix())
         return {"ok": True, "rail": rail_name, "lock_file_count": len(stale), "files": stale[:40]}
 
     if rail_name == "win_process_tree_resource_audit":
@@ -587,11 +587,11 @@ def execute_v70_60_rail(
         return {"ok": True, "rail": rail_name, "match_count": len(hits), "matches": hits}
 
     if rail_name == "ini_dotenv_toml_diff":
-        a = dict(args.get("config_a") or {})
-        b = dict(args.get("config_b") or {})
-        added = sorted(set(b) - set(a))
-        removed = sorted(set(a) - set(b))
-        changed = sorted(k for k in set(a) & set(b) if a[k] != b[k])
+        cfg_a = dict(args.get("config_a") or {})
+        cfg_b = dict(args.get("config_b") or {})
+        added = sorted(set(cfg_b) - set(cfg_a))
+        removed = sorted(set(cfg_a) - set(cfg_b))
+        changed = sorted(k for k in set(cfg_a) & set(cfg_b) if cfg_a[k] != cfg_b[k])
         return {"ok": True, "rail": rail_name, "added": added, "removed": removed, "changed": changed}
 
     if rail_name == "electron_asar_manifest_probe":
@@ -604,8 +604,8 @@ def execute_v70_60_rail(
         return {"ok": True, "rail": rail_name, "top_entries": sorted((manifest.get("files") or {}).keys())}
 
     if rail_name == "desktop_hotkey_playbook_compiler":
-        steps = list(args.get("actions") or [{"action": "hotkey", "keys": ["ctrl", "n"]}, {"action": "verify_window", "locator": "Chrome"}])
-        return {"ok": True, "rail": rail_name, "compiled_steps": len(steps), "closed_loop": True, "playbook": steps}
+        hk_steps = list(args.get("actions") or [{"action": "hotkey", "keys": ["ctrl", "n"]}, {"action": "verify_window", "locator": "Chrome"}])
+        return {"ok": True, "rail": rail_name, "compiled_steps": len(hk_steps), "closed_loop": True, "playbook": hk_steps}
 
     # --- TIER O (203-220) ---
     if rail_name == "bm25_workspace_fulltext_search":
@@ -655,11 +655,11 @@ def execute_v70_60_rail(
         return {"ok": True, "rail": rail_name, "ddl": ddl, "pydantic_model": pyd}
 
     if rail_name == "timeseries_zscore_outlier_detect":
-        vals = [float(x) for x in (args.get("values") or [10, 11, 10, 12, 11, 95, 10])]
+        ts_vals: List[float] = [float(x) for x in (args.get("values") or [10, 11, 10, 12, 11, 95, 10])]
         z_thr = float(args.get("z_threshold", 2.0))
-        mu = statistics.mean(vals)
-        sd = statistics.pstdev(vals) or 1e-9
-        outliers = [{"index": i, "value": v, "z_score": round(abs(v - mu) / sd, 3)} for i, v in enumerate(vals) if abs(v - mu) / sd >= z_thr]
+        mu = statistics.mean(ts_vals)
+        sd = statistics.pstdev(ts_vals) or 1e-9
+        outliers = [{"index": i, "value": v, "z_score": round(abs(v - mu) / sd, 3)} for i, v in enumerate(ts_vals) if abs(v - mu) / sd >= z_thr]
         return {"ok": True, "rail": rail_name, "mean": round(mu, 4), "stdev": round(sd, 4), "outlier_count": len(outliers), "outliers": outliers}
 
     if rail_name == "federated_csv_json_sqlite_join":
@@ -674,9 +674,9 @@ def execute_v70_60_rail(
                 conn.execute(f"CREATE TABLE {tname} ({', '.join(cols)});")
                 ph = ", ".join("?" for _ in cols)
                 conn.executemany(f"INSERT INTO {tname} VALUES ({ph});", [[r.get(c) for c in cols] for r in trows])
-            cur = conn.execute(sql)
-            c_names = [d[0] for d in (cur.description or [])]
-            out = [dict(zip(c_names, row)) for row in cur.fetchall()]
+            sql_cur = conn.execute(sql)
+            c_names = [d[0] for d in (sql_cur.description or [])]
+            out = [dict(zip(c_names, row)) for row in sql_cur.fetchall()]
             return {"ok": True, "rail": rail_name, "row_count": len(out), "rows": out}
         finally:
             conn.close()
@@ -753,7 +753,7 @@ def execute_v70_60_rail(
         from am_ua.execution.apex_fault_localizer import AgentlessThreePhaseLocalizer
 
         issue = str(args.get("problem_statement") or "bug in module")
-        loc = AgentlessThreePhaseLocalizer.localize(ws, query_or_traceback=issue, top_k_files=2, window=10)
+        loc = AgentlessThreePhaseLocalizer().localize(ws, query_or_traceback=issue, top_k_files=2, window=10)
         return {"ok": True, "rail": rail_name, "top_files": loc.get("phase1_ranked_files", [])[:3]}
 
     if rail_name == "deterministic_mock_llm_server_eval":

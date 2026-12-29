@@ -143,11 +143,11 @@ class AutoCodeRoverASTGuardSynthesizer:
         line_offsets: List[int],
         node: ast.AST,
     ) -> Optional[Tuple[int, int]]:
-        lineno = getattr(node, "lineno", None)
-        col = getattr(node, "col_offset", None)
-        end_lineno = getattr(node, "end_lineno", None)
-        end_col = getattr(node, "end_col_offset", None)
-        if None in (lineno, col, end_lineno, end_col):
+        lineno: Any = getattr(node, "lineno", None)
+        col: Any = getattr(node, "col_offset", None)
+        end_lineno: Any = getattr(node, "end_lineno", None)
+        end_col: Any = getattr(node, "end_col_offset", None)
+        if not isinstance(lineno, int) or not isinstance(col, int) or not isinstance(end_lineno, int) or not isinstance(end_col, int):
             return None
         if lineno < 1 or end_lineno > len(lines):
             return None

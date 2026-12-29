@@ -290,7 +290,7 @@ def _apply_effect_value(current_value: Any, effect_spec: Any, state: Dict[str, A
             operand = state.get(str(effect_spec["val_var"]), operand)
         if op_name in ("set", "assign", "="):
             return operand
-        if isinstance(current_value, (int, float)) and not isinstance(current_value, bool):
+        if isinstance(current_value, (int, float)) and not isinstance(current_value, bool) and isinstance(operand, (int, float)) and not isinstance(operand, bool):
             if op_name in ("add", "+", "inc", "increment"):
                 return current_value + operand
             if op_name in ("sub", "-", "dec", "decrement"):

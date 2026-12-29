@@ -121,8 +121,8 @@ class WasmSandboxRunner:
             linker = wasmtime.Linker(engine)
             linker.define_wasi()
             instance = linker.instantiate(store, module)
-            start_fn = instance.exports(store).get("_start")
-            if start_fn is not None:
+            start_fn: Any = instance.exports(store).get("_start")
+            if callable(start_fn):
                 start_fn(store)
             remaining = store.get_fuel()
             return SandboxExecResult(

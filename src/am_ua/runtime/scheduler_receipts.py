@@ -116,8 +116,11 @@ class RecurringScheduleStore:
     """SQLite-WAL persistent recurring & follow-up schedule manager with wake catch-up."""
 
     def __init__(self, db_path: Optional[Path | str] = None) -> None:
-        base = resolve_omni_temp_dir("schedules") if db_path is None else None
-        self.db_path = Path(db_path or (base / "schedules.db")).resolve()
+        self.db_path = (
+            Path(db_path).resolve()
+            if db_path is not None
+            else (resolve_omni_temp_dir("schedules") / "schedules.db").resolve()
+        )
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._init_schema()

@@ -302,7 +302,9 @@ def _build_terminal_bench_tasks() -> Tuple[EvalTaskSpec, ...]:
             difficulty="easy",
             prompt=(
                 "Fix `etl.py`: it reads a UTF-8 CSV (which may have a UTF-8 BOM `\\ufeff` and whitespace around values) "
-                "with columns `sku,qty,unit_price` and writes JSON summary `{\"total_items\": int, \"grand_total\": float, \"by_sku\": {...}}`. "
+                "with columns `sku,qty,unit_price` and writes JSON summary "
+                "`{\"total_items\": int, \"grand_total\": float, \"by_sku\": {sku: summed_qty_int}}` "
+                "(accumulating quantities across repeated SKU rows rather than overwriting). "
                 "With `--strict`, invalid negative `qty` rows must exit with code 2 (without writing output); without `--strict`, skip invalid rows. "
                 "Do not edit `tests_visible/`."
             ),
@@ -417,7 +419,8 @@ def _build_terminal_bench_tasks() -> Tuple[EvalTaskSpec, ...]:
                 "Audit all service configs in `configs/*.json` against `policy.json`. "
                 "Remediate every config in place so that: `debug` is `false`, `min_tls` is `'1.3'`, "
                 "and `rate_limit_rpm` is at least `policy.json`'s `min_rate_limit_rpm` (without reducing higher valid limits). "
-                "Preserve all other keys intact. Write `audit_summary.json` containing `{\"fixed_files\": sorted_list_of_modified_filenames}`."
+                "Preserve all other keys intact. Write `audit_summary.json` containing "
+                "`{\"fixed_files\": sorted_list_of_modified_basenames}` (e.g. `[\"api.json\", ...]`, filename only without `configs/` prefix)."
             ),
             initial_files={
                 "policy.json": json.dumps({"debug": False, "min_tls": "1.3", "min_rate_limit_rpm": 120}, indent=2) + "\n",

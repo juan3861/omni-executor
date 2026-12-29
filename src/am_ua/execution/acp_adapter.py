@@ -121,7 +121,7 @@ class OmniACPServer:
                 session.cancelled = True
                 if self.agent is not None and hasattr(self.agent, "agent_loop"):
                     self.agent.agent_loop.request_cancel()
-                result = {"sessionId": sid, "cancelled": True}
+                result = {"sessionId": sid, "cancelled": True}  # type: ignore[dict-item]
             else:
                 return self._error(req_id, -32601, f"Method not found: {method!r}")
 

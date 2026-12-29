@@ -238,11 +238,11 @@ class TraceToPlaybookCompiler:
             DEFAULT_PLAYBOOK_ENGINE.register(
                 name,
                 domain=inferred_domain,
-                description=pb_record["description"],
+                description=str(pb_record["description"]),
                 required_vars=(),
                 optional_vars=param_defaults,
                 steps=pb_steps,
-                estimated_tokens_saved=int(pb_record["estimated_tokens_saved"]),
+                estimated_tokens_saved=int(str(pb_record["estimated_tokens_saved"])),
             )
         return {"ok": True, "playbook": pb_record, "steps_compiled": len(steps_spec)}
 

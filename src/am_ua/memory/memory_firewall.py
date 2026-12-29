@@ -151,8 +151,11 @@ class ProceduralNoteStore:
     """Stores how-to procedural notes & writing-style preferences with transparent CRUD."""
 
     def __init__(self, store_path: Optional[Path | str] = None) -> None:
-        base = resolve_omni_temp_dir("procedural_notes") if store_path is None else None
-        self.store_path = Path(store_path or (base / "notes.json")).resolve()
+        self.store_path = (
+            Path(store_path).resolve()
+            if store_path is not None
+            else (resolve_omni_temp_dir("procedural_notes") / "notes.json").resolve()
+        )
         self.store_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self.firewall = MemoryProvenanceFirewall(strict=True)

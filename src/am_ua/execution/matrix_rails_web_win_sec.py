@@ -185,11 +185,11 @@ def execute_web_win_sec(
             tdir = Path(tempfile.gettempdir())
             cnt = 0
             total_b = 0
-            for p in list(tdir.glob("*"))[:200]:
+            for tp in list(tdir.glob("*"))[:200]:
                 try:
-                    if p.is_file():
+                    if tp.is_file():
                         cnt += 1
-                        total_b += p.stat().st_size
+                        total_b += tp.stat().st_size
                 except OSError:
                     continue
             return {"ok": True, "rail": rail_name, "temp_dir": str(tdir), "sampled_files": cnt, "sampled_bytes": total_b}
@@ -283,8 +283,8 @@ def execute_web_win_sec(
     if rail_name == "rbac_policy_simulator":
         role = str(args.get("role") or "viewer")
         action = str(args.get("action") or "read")
-        matrix = args.get("policy") or {"admin": ["read", "write", "delete"], "editor": ["read", "write"], "viewer": ["read"]}
-        allowed = action in (matrix.get(role) or [])
+        rbac_matrix: Dict[str, Any] = dict(args.get("policy") or {"admin": ["read", "write", "delete"], "editor": ["read", "write"], "viewer": ["read"]})
+        allowed = action in (rbac_matrix.get(role) or [])
         return {"ok": True, "rail": rail_name, "role": role, "action": action, "allowed": allowed}
 
     if rail_name == "sandbox_escape_auditor":
@@ -306,76 +306,77 @@ def execute_web_win_sec(
     if rail_name == "stuck_loop_detector":
         from am_ua.execution.openhands_organs import OpenHandsStuckDetector
 
-        res = OpenHandsStuckDetector().analyze(list(args.get("events") or []))
-        return {"rail": rail_name, **res.to_dict()}
+        stuck_res = OpenHandsStuckDetector().analyze(list(args.get("events") or []))
+        return {"rail": rail_name, **stuck_res.to_dict()}
 
     if rail_name == "shell_policy_rails_audit":
         from am_ua.execution.openhands_organs import ShellSemanticPolicyRails
 
-        res = ShellSemanticPolicyRails.analyze_command(str(args.get("command") or ""))
-        return {"rail": rail_name, **res}
+        shell_res = ShellSemanticPolicyRails.analyze_command(str(args.get("command") or ""))
+        return {"rail": rail_name, **shell_res}
 
     if rail_name == "v4a_multifile_patch":
         from am_ua.execution.openhands_organs import V4AMultiFilePatchEngine
 
-        res = V4AMultiFilePatchEngine.apply_patch(
+        patch_res = V4AMultiFilePatchEngine.apply_patch(
             ws,
             str(args.get("patch_text") or ""),
             dry_run=bool(args.get("dry_run", False)),
         )
-        return {"rail": rail_name, **res}
+        return {"rail": rail_name, **patch_res}
 
     if rail_name == "trajectory_critic_eval":
         from am_ua.execution.openhands_organs import TrajectoryCritic
 
-        res = TrajectoryCritic().evaluate(
+        critic_res = TrajectoryCritic().evaluate(
             list(args.get("events") or []),
             git_patch=args.get("git_patch"),
             require_patch=bool(args.get("require_patch", True)),
             verify_passed=args.get("verify_passed"),
         )
-        return {"rail": rail_name, **res.to_dict()}
+        return {"rail": rail_name, **critic_res.to_dict()}
 
     if rail_name == "tom_intent_consultant":
         from am_ua.execution.openhands_organs import ToMIntentConsultant
 
-        res = ToMIntentConsultant.consult(
+        tom_res = ToMIntentConsultant.consult(
             str(args.get("user_message") or ""),
             prior_preferences=args.get("prior_preferences"),
         )
-        return {"rail": rail_name, **res}
+        return {"rail": rail_name, **tom_res}
 
     if rail_name == "sleeptime_compute_indexer":
         from am_ua.execution.openhands_organs import SleeptimeComputeEngine
 
-        res = SleeptimeComputeEngine.index_trajectories(
+        sleep_res = SleeptimeComputeEngine.index_trajectories(
             ws,
             list(args.get("trajectories") or []),
             out_rel_path=str(args.get("out_rel_path") or ".omni_sleeptime_profile.json"),
         )
-        return {"rail": rail_name, **res}
+        return {"rail": rail_name, **sleep_res}
 
     if rail_name == "ask_oracle_dilemma":
         from am_ua.execution.openhands_organs import AskOracleConsultant
 
-        res = AskOracleConsultant.consult_oracle(
+        oracle_res = AskOracleConsultant.consult_oracle(
             str(args.get("question") or ""),
             context=args.get("context"),
             approaches_tried=args.get("approaches_tried"),
         )
-        return {"rail": rail_name, **res}
+        return {"rail": rail_name, **oracle_res}
 
     if rail_name == "planning_file_editor_rail":
         from am_ua.execution.openhands_organs import PlanningFileEditorGate
 
         gate = PlanningFileEditorGate(ws)
-        res = gate.edit_plan_file(str(args.get("plan_path") or "PLAN.md"), str(args.get("content") or "# Plan\n"))
-        return {"rail": rail_name, **res}
+        plan_res = gate.edit_plan_file(str(args.get("plan_path") or "PLAN.md"), str(args.get("content") or "# Plan\n"))
+        return {"rail": rail_name, **plan_res}
 
     if rail_name == "stateful_python_kernel_rail":
         from am_ua.execution.openhands_organs import StatefulPythonSessionKernel
 
         kernel = StatefulPythonSessionKernel(ws)
+        last: Dict[str, Any] = {}
         for cell in list(args.get("cells") or [str(args.get("code") or "x = 40 + 2")]):
             last = kernel.run_cell(str(cell))
         return {"rail": rail_name, **last}
@@ -384,13 +385,13 @@ def execute_web_win_sec(
         from am_ua.execution.openhands_organs import InboundDebounceTriageEngine
 
         if args.get("plan_markdown"):
-            res = InboundDebounceTriageEngine.audit_plan_review(str(args["plan_markdown"]))
+            deb_res = InboundDebounceTriageEngine.audit_plan_review(str(args["plan_markdown"]))
         else:
-            res = InboundDebounceTriageEngine.coalesce_burst_messages(
+            deb_res = InboundDebounceTriageEngine.coalesce_burst_messages(
                 list(args.get("messages") or []),
                 debounce_window_s=float(args.get("debounce_window_s", 2.5)),
             )
-        return {"rail": rail_name, **res}
+        return {"rail": rail_name, **deb_res}
 
     # --- DOMAIN H: SUB-MILLISECOND TOKEN & LATENCY SAVERS (111-120) ---
     if rail_name == "ast_skeleton_compress":

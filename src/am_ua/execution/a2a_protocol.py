@@ -127,20 +127,20 @@ class OmniA2AServer:
         if method == "tasks/get":
             tid = str(params.get("id") or "")
             with self._lock:
-                rec = self.tasks.get(tid)
-            if rec is None:
+                rec_get = self.tasks.get(tid)
+            if rec_get is None:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32004, "message": f"Unknown task: {tid}"}}
-            return {"jsonrpc": "2.0", "id": req_id, "result": rec.to_dict()}
+            return {"jsonrpc": "2.0", "id": req_id, "result": rec_get.to_dict()}
 
         if method == "tasks/cancel":
             tid = str(params.get("id") or "")
             with self._lock:
-                rec = self.tasks.get(tid)
-                if rec is None:
+                rec_c = self.tasks.get(tid)
+                if rec_c is None:
                     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32004, "message": f"Unknown task: {tid}"}}
-                rec.state = "canceled"
-                rec.updated_at = time.time()
-            return {"jsonrpc": "2.0", "id": req_id, "result": rec.to_dict()}
+                rec_c.state = "canceled"
+                rec_c.updated_at = time.time()
+            return {"jsonrpc": "2.0", "id": req_id, "result": rec_c.to_dict()}
 
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 

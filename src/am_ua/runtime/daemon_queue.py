@@ -25,7 +25,7 @@ class DurableDaemonQueue:
         self._claim_lock = threading.Lock()
         self._init_schema()
 
-    def _connect(self, *, isolation_level: Optional[str] = "") -> sqlite3.Connection:
+    def _connect(self, *, isolation_level: Any = "") -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, isolation_level=isolation_level)
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA busy_timeout=15000;")

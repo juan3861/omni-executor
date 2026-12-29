@@ -313,6 +313,7 @@ class AiderFuzzySearchReplaceEngine:
         exact_count = src.count(s_norm)
         if exact_count > 1:
             return {"ok": False, "error": f"Ambiguous exact match ({exact_count} occurrences)", "file": rel, "applied": False}
+        patched: Optional[str]
         if exact_count == 1:
             patched, match_level, similarity, err = src.replace(s_norm, r_norm, 1), 1, 1.0, None
         else:
