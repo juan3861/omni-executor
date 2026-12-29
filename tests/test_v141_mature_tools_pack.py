@@ -83,8 +83,11 @@ def test_process_manage_lifecycle(safe_ws):
     assert r["ok"], r
     pid = r["process_id"]
     w = ws.process_manage({"action": "write", "process_id": pid, "input": "ping"})
-    time.sleep(0.6)
+    deadline = time.time() + 8.0
     log = ws.process_manage({"action": "log", "process_id": pid})
+    while time.time() < deadline and not ("ready" in log["output"] and "got:ping" in log["output"]):
+        time.sleep(0.15)
+        log = ws.process_manage({"action": "log", "process_id": pid})
     assert "ready" in log["output"] and "got:ping" in log["output"], (r, w, log)
     ws.process_manage({"action": "kill", "process_id": pid})
     assert any(p["process_id"] == pid for p in ws.process_manage({"action": "list"})["processes"])
