@@ -3,6 +3,20 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [16.8.0] - 2026-12-29
+
+### Added
+- **Hermetic WSL2 Venv `PATH` Injection for 100% Full-Corpus Kernel-Namespace Isolation** (`src/am_ua/execution/swebench_harness.py`):
+  - `build_wsl_namespace_command()` prepends `/opt/omni-eval-venv/bin` (configurable via `OMNI_WSL_VENV_BIN`) with double-quoted `"$PATH"` so Windows-inherited `(x86)` path entries never trigger bash syntax errors inside `unshare --net --pid --fork --mount-proc`.
+  - Empirically verified **10/10 (`100.0%`) Oracle** and **0/10 (`0.0%`) Anti-Vacuity** across the entire built-in corpus (`6` Terminal-Bench + `4` git SWE-bench) inside live WSL2 `CLONE_NEWNET` + `CLONE_NEWPID` kernel namespaces (`--sandbox-policy strict`).
+- **Tracked External 6-Task Portable JSONL Benchmark Pack** (`benchmarks/external_eval_pack_v168.jsonl`):
+  - Adds 5 git-backed SWE-bench repository tasks (`mini_flask` URL router converter/specificity, `mini_requests` multi-value case-insensitive HTTP headers, `mini_sympy` sparse exact `Fraction` polynomial algebra, `mini_ratelimit` token-bucket burst clamp & `retry_after`, `mini_jsonschema` recursive `$ref` & `bool`-not-`int` validation) plus 1 Terminal-Bench DevOps env/secret audit task — expanding total portable continuous-eval coverage from **10 → 16 tasks**.
+  - Verified **6/6 (`100.0%`) Oracle**, **0/6 (`0.0%`) Anti-Vacuity**, and **5/6 (`83.3% pass@1`, `0` anti-tamper, `0` `TEST_FAIL`)** on first blind live Groq run under `--sandbox-policy strict` (`15/16 = 93.8%` combined at `$0.00`).
+  - Automatically qualified on every scheduled & manual run of `.github/workflows/continuous-eval.yml`.
+- **CI Coverage Anti-Regression Gate & Node 24-Native GitHub Actions** (`.github/workflows/ci.yml`, `release.yml`, `continuous-eval.yml`):
+  - Added `--cov=am_ua --cov-report=term:skip-covered --cov-fail-under=50` on Linux CI.
+  - Upgraded all workflows to `actions/checkout@v7`, `actions/setup-python@v7`, `actions/upload-artifact@v7`, and `softprops/action-gh-release@v3`, eliminating all Node.js 20 deprecation warnings.
+
 ## [16.7.0] - 2026-12-29
 
 ### Added

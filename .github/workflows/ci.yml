@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -22,7 +22,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .
-          pip install pytest numpy ruff mypy build
+          pip install pytest pytest-cov numpy ruff mypy build
 
       - name: Ruff expanded bug-class gate (Pyflakes + critical Bugbear + W605)
         run: |
@@ -172,19 +172,19 @@ jobs:
           print("ALL_PORTABLE_CI_CHECKS_PASSED")
           PY
 
-      - name: Pytest v5.0 to v16.7, Triad Memory & AgentDojo Red-Team
+      - name: Pytest v5.0 to v16.8, Coverage Gate (>=50%), Triad Memory & AgentDojo Red-Team
         run: |
-          pytest tests/test_p3_triad_memory.py tests/test_v50_seven_layers_300_gears.py tests/test_v51_live_wiring_lsp_daemon.py tests/test_v52_tier1_modular_lsp_daemon_cli.py tests/test_v53_swebench_rail29_daemon_worker_fs.py tests/test_v54_hyperfleet_1000_agents_zero_copy.py tests/test_v55_100_deterministic_rails_matrix.py tests/test_v56_openhands_maximum_extraction.py tests/test_v58_120_rails_token_latency_savers.py tests/test_v60_apex_2077_senior_agi_organs.py tests/test_v61_tla_raft_cpu_cache_frontiers.py tests/test_v62_top100_live_wiring_no_stubs.py tests/test_v70_full_spectrum_220_rails_silicon_ci.py tests/test_v80_native_tool_calling_caching_mcp.py tests/test_v81_worktree_swarm_portable_memory.py tests/test_v82_playbooks_native_som_swebench.py tests/test_agentdojo_redteam_suite.py tests/test_v90_ui_playbooks_ast_modular.py tests/test_v100_portable_docker_release.py tests/test_v110_agi_determinism_supremacy.py tests/test_v120_openjarvis_supremacy.py tests/test_v130_industrial_tier1.py tests/test_v140_nod_personal_agent.py tests/test_v141_mature_tools_pack.py tests/test_v142_trusted_skill_hub.py tests/test_v150_top1_readiness.py tests/test_v151_audited_resilience.py tests/test_v152_tripo_gears.py tests/test_v153_industrial_ceiling.py tests/test_v154_sota_github_gears.py tests/test_v160_elite_industrial.py tests/test_v161_infinite_agent.py tests/test_v162_hyper_speed_and_canary.py tests/test_v163_lazy_boot_streaming_steering.py tests/test_v164_continuous_eval_harness.py tests/test_v165_fail_closed_sandbox_and_typing.py tests/test_v166_full_typing_and_loop_efficiency.py tests/test_v167_strict_typing_ruff_and_wsl_sandbox.py --basetemp=.ci_pytest_tmp -v
+          pytest tests/test_p3_triad_memory.py tests/test_v50_seven_layers_300_gears.py tests/test_v51_live_wiring_lsp_daemon.py tests/test_v52_tier1_modular_lsp_daemon_cli.py tests/test_v53_swebench_rail29_daemon_worker_fs.py tests/test_v54_hyperfleet_1000_agents_zero_copy.py tests/test_v55_100_deterministic_rails_matrix.py tests/test_v56_openhands_maximum_extraction.py tests/test_v58_120_rails_token_latency_savers.py tests/test_v60_apex_2077_senior_agi_organs.py tests/test_v61_tla_raft_cpu_cache_frontiers.py tests/test_v62_top100_live_wiring_no_stubs.py tests/test_v70_full_spectrum_220_rails_silicon_ci.py tests/test_v80_native_tool_calling_caching_mcp.py tests/test_v81_worktree_swarm_portable_memory.py tests/test_v82_playbooks_native_som_swebench.py tests/test_agentdojo_redteam_suite.py tests/test_v90_ui_playbooks_ast_modular.py tests/test_v100_portable_docker_release.py tests/test_v110_agi_determinism_supremacy.py tests/test_v120_openjarvis_supremacy.py tests/test_v130_industrial_tier1.py tests/test_v140_nod_personal_agent.py tests/test_v141_mature_tools_pack.py tests/test_v142_trusted_skill_hub.py tests/test_v150_top1_readiness.py tests/test_v151_audited_resilience.py tests/test_v152_tripo_gears.py tests/test_v153_industrial_ceiling.py tests/test_v154_sota_github_gears.py tests/test_v160_elite_industrial.py tests/test_v161_infinite_agent.py tests/test_v162_hyper_speed_and_canary.py tests/test_v163_lazy_boot_streaming_steering.py tests/test_v164_continuous_eval_harness.py tests/test_v165_fail_closed_sandbox_and_typing.py tests/test_v166_full_typing_and_loop_efficiency.py tests/test_v167_strict_typing_ruff_and_wsl_sandbox.py tests/test_v168_wsl_venv_external_pack_and_ci_modernization.py --cov=am_ua --cov-report=term:skip-covered --cov-fail-under=50 --basetemp=.ci_pytest_tmp -v
           rm -rf .ci_pytest_tmp
 
   verify-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -228,4 +228,4 @@ jobs:
 
       - name: Windows Win32 DPAPI, Contracts, Playbooks & Portability Tests
         run: |
-          pytest tests/test_p1_contracts_durable.py tests/test_v82_playbooks_native_som_swebench.py tests/test_v90_ui_playbooks_ast_modular.py tests/test_v100_portable_docker_release.py tests/test_v110_agi_determinism_supremacy.py tests/test_v120_openjarvis_supremacy.py tests/test_v130_industrial_tier1.py tests/test_v140_nod_personal_agent.py tests/test_v141_mature_tools_pack.py tests/test_v142_trusted_skill_hub.py tests/test_v150_top1_readiness.py tests/test_v151_audited_resilience.py tests/test_v152_tripo_gears.py tests/test_v153_industrial_ceiling.py tests/test_v154_sota_github_gears.py tests/test_v160_elite_industrial.py tests/test_v161_infinite_agent.py tests/test_v162_hyper_speed_and_canary.py tests/test_v163_lazy_boot_streaming_steering.py tests/test_v164_continuous_eval_harness.py tests/test_v165_fail_closed_sandbox_and_typing.py tests/test_v166_full_typing_and_loop_efficiency.py tests/test_v167_strict_typing_ruff_and_wsl_sandbox.py --basetemp=.ci_win_tmp -v
+          pytest tests/test_p1_contracts_durable.py tests/test_v82_playbooks_native_som_swebench.py tests/test_v90_ui_playbooks_ast_modular.py tests/test_v100_portable_docker_release.py tests/test_v110_agi_determinism_supremacy.py tests/test_v120_openjarvis_supremacy.py tests/test_v130_industrial_tier1.py tests/test_v140_nod_personal_agent.py tests/test_v141_mature_tools_pack.py tests/test_v142_trusted_skill_hub.py tests/test_v150_top1_readiness.py tests/test_v151_audited_resilience.py tests/test_v152_tripo_gears.py tests/test_v153_industrial_ceiling.py tests/test_v154_sota_github_gears.py tests/test_v160_elite_industrial.py tests/test_v161_infinite_agent.py tests/test_v162_hyper_speed_and_canary.py tests/test_v163_lazy_boot_streaming_steering.py tests/test_v164_continuous_eval_harness.py tests/test_v165_fail_closed_sandbox_and_typing.py tests/test_v166_full_typing_and_loop_efficiency.py tests/test_v167_strict_typing_ruff_and_wsl_sandbox.py tests/test_v168_wsl_venv_external_pack_and_ci_modernization.py --basetemp=.ci_win_tmp -v

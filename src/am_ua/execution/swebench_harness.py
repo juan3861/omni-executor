@@ -289,7 +289,9 @@ class SWEBenchHarness:
         unshare_flags = ["--pid", "--fork", "--mount-proc"]
         if network_none:
             unshare_flags.insert(0, "--net")
-        inner = f"ulimit -u {int(max_procs)} 2>/dev/null || true; cd {shlex.quote(wsl_ws)} && {shell_cmd}"
+        venv_bin = (os.environ.get("OMNI_WSL_VENV_BIN") or "/opt/omni-eval-venv/bin").strip()
+        path_prefix = f'export PATH={shlex.quote(venv_bin)}:"$PATH"; ' if venv_bin else ""
+        inner = f"{path_prefix}ulimit -u {int(max_procs)} 2>/dev/null || true; cd {shlex.quote(wsl_ws)} && {shell_cmd}"
         return ["wsl", "-d", distro, "-u", "root", "--", "unshare", *unshare_flags, "bash", "-lc", inner]
 
     @classmethod
