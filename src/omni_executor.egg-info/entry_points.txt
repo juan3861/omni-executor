@@ -1,3 +1,0 @@
-[console_scripts]
-omni = am_ua.cli:main
-omni-executor = am_ua.cli:main
