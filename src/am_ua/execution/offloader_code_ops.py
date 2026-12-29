@@ -43,7 +43,7 @@ def off_ast_syntax_sweep(workspace: Path) -> Dict[str, Any]:
             )
     return {"ok": len(errors) == 0, "files_checked": checked, "syntax_errors": errors}
 
-def off_run_preflight_bundle(cls, workspace: Path, *, max_chars: int = 3500) -> Dict[str, Any]:
+def off_run_preflight_bundle(cls: Any, workspace: Path, *, max_chars: int = 3500) -> Dict[str, Any]:
     """Single-shot deterministic bundle replacing 4-6 exploratory LLM turns."""
     from am_ua.perception.polyglot_repomap import PolyglotRepoMapper
     from am_ua.security.agent_shield import AgentShieldAuditor
@@ -66,7 +66,7 @@ def off_run_preflight_bundle(cls, workspace: Path, *, max_chars: int = 3500) -> 
         "repomap": repomap_txt,
     }
 
-def off_code_autofix_and_lint(cls, workspace: Path, *, target: str = ".", apply_fix: bool = True) -> Dict[str, Any]:
+def off_code_autofix_and_lint(cls: Any, workspace: Path, *, target: str = ".", apply_fix: bool = True) -> Dict[str, Any]:
     """Run ruff --fix/format when available, or deterministic Python AST + whitespace normalizer."""
     ws = Path(workspace).resolve()
     tgt = _resolve_in_workspace(ws, target)
@@ -108,7 +108,7 @@ def off_code_autofix_and_lint(cls, workspace: Path, *, target: str = ".", apply_
     }
 
 def off_structural_search_replace(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     symbol_or_pattern: str,
@@ -197,7 +197,7 @@ def off_structural_search_replace(
         "modified_files": modified,
     }
 
-def off_type_and_contract_check(cls, workspace: Path, *, target: str = ".") -> Dict[str, Any]:
+def off_type_and_contract_check(cls: Any, workspace: Path, *, target: str = ".") -> Dict[str, Any]:
     """Run mypy if installed, otherwise audit Python AST type-annotation coverage & signatures."""
     ws = Path(workspace).resolve()
     tgt = _resolve_in_workspace(ws, target)
@@ -241,7 +241,7 @@ def off_type_and_contract_check(cls, workspace: Path, *, target: str = ".") -> D
     }
 
 def off_property_edge_fuzz(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     module_path: str,
@@ -286,7 +286,7 @@ def off_property_edge_fuzz(
         "cases": results,
     }
 
-def off_git_forensics(cls, workspace: Path) -> Dict[str, Any]:
+def off_git_forensics(cls: Any, workspace: Path) -> Dict[str, Any]:
     """Collect git status, branch, diff --stat, and last 10 commits in one deterministic call."""
     ws = Path(workspace).resolve()
     if not shutil.which("git"):
@@ -307,7 +307,7 @@ def off_git_forensics(cls, workspace: Path) -> Dict[str, Any]:
     }
 
 def off_data_sql_query(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     file_path: str,
@@ -382,7 +382,7 @@ def off_data_sql_query(
     finally:
         conn.close()
 
-def off_sbom_and_deps_audit(cls, workspace: Path) -> Dict[str, Any]:
+def off_sbom_and_deps_audit(cls: Any, workspace: Path) -> Dict[str, Any]:
     """Extract deterministic dependency SBOM from project manifests."""
     ws = Path(workspace).resolve()
     manifests: Dict[str, Any] = {}
@@ -410,7 +410,7 @@ def off_sbom_and_deps_audit(cls, workspace: Path) -> Dict[str, Any]:
         "manifests": manifests,
     }
 
-def off_structural_diff(cls, workspace: Path, *, file_a: str, file_b: str) -> Dict[str, Any]:
+def off_structural_diff(cls: Any, workspace: Path, *, file_a: str, file_b: str) -> Dict[str, Any]:
     """Compare two Python files by AST symbol signatures (classes, functions, args)."""
     ws = Path(workspace).resolve()
     pa = _resolve_in_workspace(ws, file_a)
@@ -443,7 +443,7 @@ def off_structural_diff(cls, workspace: Path, *, file_a: str, file_b: str) -> Di
     }
 
 def off_generate_pytest_skeleton(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     module_path: str,

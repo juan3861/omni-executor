@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 # Enforce safe temporary directory on F:\ across all imports on Windows
 # (protects C:\ with ~2 GB free and E:\rotor_tmp with ~80 MB free).
@@ -31,14 +32,14 @@ def _resolve_package_version() -> str:
 
         return version("omni-executor")
     except Exception:
-        return "16.6.0"
+        return "16.7.0"
 
 
 __version__ = _resolve_package_version()
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> Any:
     """Lazy public entry point: `from am_ua import OmniExecutorAgent` (avoids importing the kernel eagerly)."""
     if name == "OmniExecutorAgent":
         from am_ua.agent_kernel import AetherMindUniversalAgent as _Kernel

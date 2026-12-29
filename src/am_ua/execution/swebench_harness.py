@@ -242,6 +242,38 @@ class SWEBenchHarness:
             return f"/mnt/{drive}/{rest}"
         return raw
 
+    _WSL_TRANSIENT_BOOT_MARKERS: tuple[str, ...] = (
+        "Wsl/Service/CreateInstance",
+        "Wsl/Service/CreateVm",
+        "E_UNEXPECTED",
+        "HCS_E_",
+        "RPC_S_SERVER_UNAVAILABLE",
+        "WslRegisterDistribution",
+    )
+
+    @staticmethod
+    def decode_wsl_output(raw: bytes) -> str:
+        """Decode WSL subprocess output handling both UTF-8 Linux text and UTF-16LE `wsl.exe` host errors."""
+        if not raw:
+            return ""
+        if raw.startswith(b"\xff\xfe"):
+            return raw[2:].decode("utf-16-le", errors="replace").replace("\x00", "")
+        if b"\x00" in raw and len(raw) >= 4:
+            odd_nuls = raw[1::2].count(0)
+            even_nuls = raw[0::2].count(0)
+            if odd_nuls > len(raw) // 4 and odd_nuls > even_nuls * 2:
+                aligned = raw[:-1] if (len(raw) % 2 == 1) else raw
+                return aligned.decode("utf-16-le", errors="replace").lstrip("\ufeff").replace("\x00", "")
+        return raw.decode("utf-8", errors="replace")
+
+    @classmethod
+    def is_transient_wsl_boot_error(cls, text: str) -> bool:
+        """Return True when `wsl.exe` emitted a transient hypervisor/service boot error."""
+        if not text:
+            return False
+        low = text.lower()
+        return any(m.lower() in low for m in cls._WSL_TRANSIENT_BOOT_MARKERS)
+
     @classmethod
     def build_wsl_namespace_command(
         cls,
@@ -259,6 +291,80 @@ class SWEBenchHarness:
             unshare_flags.insert(0, "--net")
         inner = f"ulimit -u {int(max_procs)} 2>/dev/null || true; cd {shlex.quote(wsl_ws)} && {shell_cmd}"
         return ["wsl", "-d", distro, "-u", "root", "--", "unshare", *unshare_flags, "bash", "-lc", inner]
+
+    @classmethod
+    def run_wsl_namespace_command(
+        cls,
+        workspace: Path | str,
+        shell_cmd: str,
+        *,
+        distro: str = "Ubuntu",
+        network_none: bool = True,
+        max_procs: int = 256,
+        timeout_s: float = 180.0,
+        max_retries: int = 2,
+        retry_backoff_s: float = 1.5,
+    ) -> Dict[str, Any]:
+        """Execute `shell_cmd` in a WSL2 Linux namespace with UTF-16LE error decoding and cold-boot retry."""
+        cmd = cls.build_wsl_namespace_command(
+            workspace,
+            shell_cmd,
+            distro=distro,
+            network_none=network_none,
+            max_procs=max_procs,
+        )
+        attempts = 0
+        retries = 0
+        last_rc = 1
+        last_out = ""
+        for attempt in range(max(0, int(max_retries)) + 1):
+            attempts = attempt + 1
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    timeout=max(10, int(timeout_s)),
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                return {
+                    "ok": False,
+                    "exit_code": 124,
+                    "timed_out": True,
+                    "output": f"WSL_NAMESPACE_TIMEOUT: {exc}",
+                    "attempts": attempts,
+                    "transient_retries": retries,
+                    "command": cmd,
+                }
+            out_s = cls.decode_wsl_output(proc.stdout or b"")
+            err_s = cls.decode_wsl_output(proc.stderr or b"")
+            combined = (out_s + ("\n" + err_s if err_s else "")).strip()
+            last_rc = int(proc.returncode)
+            last_out = combined
+            if last_rc == 0:
+                return {
+                    "ok": True,
+                    "exit_code": 0,
+                    "timed_out": False,
+                    "output": combined,
+                    "attempts": attempts,
+                    "transient_retries": retries,
+                    "command": cmd,
+                }
+            if attempt < max(0, int(max_retries)) and cls.is_transient_wsl_boot_error(combined):
+                retries += 1
+                time.sleep(float(retry_backoff_s) * (attempt + 1))
+                continue
+            break
+        return {
+            "ok": False,
+            "exit_code": last_rc,
+            "timed_out": False,
+            "output": last_out,
+            "attempts": attempts,
+            "transient_retries": retries,
+            "command": cmd,
+        }
 
     @staticmethod
     def apply_or_revert_patch(workspace: Path, patch_text: str, *, reverse: bool = False) -> bool:
@@ -409,17 +515,18 @@ class SWEBenchHarness:
             }
         if use_wsl_namespace and os.name == "nt":
             t_list = " ".join(shlex.quote(SWEBenchHarness.sanitize_pytest_target(t)) for t in targets if t.strip())
-            cmd = SWEBenchHarness.build_wsl_namespace_command(
+            res = SWEBenchHarness.run_wsl_namespace_command(
                 workspace,
                 f"python3 -m pytest -q -p no:cacheprovider {t_list}",
                 network_none=True,
+                timeout_s=180.0,
             )
-            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, check=False)
             return {
-                "ok": proc.returncode == 0,
-                "exit_code": proc.returncode,
-                "output": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-2000:],
+                "ok": bool(res["ok"]),
+                "exit_code": int(res["exit_code"]),
+                "output": str(res["output"])[-2000:],
                 "backend": "wsl_namespace",
+                "transient_retries": int(res.get("transient_retries", 0)),
             }
         if ("sympy" in (repo or "").lower() and (workspace / "bin" / "test").is_file()) or python_exe != sys.executable:
             run_cmd = SWEBenchHarness.resolve_repo_test_command(

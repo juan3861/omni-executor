@@ -25,7 +25,7 @@ from am_ua.execution.offloader_shared import (
 )
 
 def off_fastmft_radar(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     mode: str = "projects",
@@ -246,7 +246,7 @@ def off_fastmft_radar(
     }
 
 def off_windows_system_rail(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     sub_action: str = "probe",
@@ -287,7 +287,7 @@ def off_windows_system_rail(
     }
 
 def off_browser_playbook_rail(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     sub_action: str = "extract_links_forms",
@@ -367,7 +367,7 @@ def off_browser_playbook_rail(
     }
 
 def off_patch_validate_and_apply(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     file_path: str,
@@ -414,7 +414,7 @@ def off_patch_validate_and_apply(
     }
 
 def off_ledger_audit(
-    cls,
+    cls: Any,
     *,
     entries: Optional[List[Dict[str, Any]]] = None,
     file_path: Optional[str] = None,

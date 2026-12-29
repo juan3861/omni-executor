@@ -946,7 +946,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
 
-    def _execute_pipeline(args) -> int:
+    def _execute_pipeline(args: argparse.Namespace) -> int:
         obj = fix_mangled_string(args.objective)
         steps = []
         default_src = str(ROOT / "src" / "am_ua")

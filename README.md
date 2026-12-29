@@ -7,7 +7,7 @@
 [![Benchmark](https://img.shields.io/badge/AM--Bench%20code-13%2F15%20%2B%202%2F2%20re--run-2ea44f?style=flat-square)](#benchmarks-and-honest-caveats)
 [![Deterministic Rails](https://img.shields.io/badge/deterministic%20rails-220%20zero--token-0969da?style=flat-square)](#complete-cli-reference-all-36-subcommands)
 [![Static analysis](https://img.shields.io/badge/built--in%20SAST-grade%20A-0969da?style=flat-square)](SECURITY.md)
-[![Version](https://img.shields.io/badge/release-v16.6.0-0969da?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/release-v16.7.0-0969da?style=flat-square)](CHANGELOG.md)
 [![Protocols](https://img.shields.io/badge/protocols-MCP%20%7C%20A2A%20v0.3%20%7C%20AG--UI-8250df?style=flat-square)](#protocol-integrations)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square)](LICENSE)
@@ -648,6 +648,7 @@ The repository bundles a sealed real-LLM evaluation suite (`eval/am_bench/`) whe
 
 | Check | Observed Result | Proof Artifact / Command |
 | :--- | :--- | :--- |
+| Continuous Eval Harness (`v16.6.0` / `v16.7.0`, 10-task portable Terminal-Bench + SWE-bench live Groq run + fail-closed WSL2 `CLONE_NEWNET`/`CLONE_NEWPID` strict sandbox verification) | **10 / 10 resolved (`100.0% pass@1` @ `$0.00`, `-22.0%` tokens/resolved vs `v16.4.0`, `0` regressions)** | `omni eval run --suite all --mode agent` ([`test_v164_continuous_eval_harness.py`](tests/test_v164_continuous_eval_harness.py) · [`test_v167_strict_typing_ruff_and_wsl_sandbox.py`](tests/test_v167_strict_typing_ruff_and_wsl_sandbox.py)) |
 | Public `SWE-bench_Verified` strict audited batch (`v15.1.0`, post-solver `test_patch` apply/revert, 15 instances across `flask`, `pytest`, `requests`, `sympy`) | **8 / 15 resolved (`53.3%`, `$0.00` free-tier pool; 11 / 15 `FAIL_TO_PASS` fixed)** | [`.proof/swebench_verified_v151_audited.json`](.proof/swebench_verified_v151_audited.json) · [`.proof/swebench_v151_predictions.json`](.proof/swebench_v151_predictions.json) |
 | Live Blind Agentic `Terminal-Bench` (`v15.1.0`, `AgentLoop` + WSL2 `CLONE_NEWNET`/`CLONE_NEWPID` oracle) | **10 / 10 passed (`100.0%`, `$0.00`)** | [`.proof/terminal_bench_v151_agentic_live.json`](.proof/terminal_bench_v151_agentic_live.json) |
 | Live Interactive Agentic `WebArena` (`v15.1.0`, `AgentLoop` + `CDPIndexedBrowser` headless Chromium on JS apps) | **5 / 5 passed (`100.0%`, `$0.00`)** | [`.proof/webarena_v151_agentic_live.json`](.proof/webarena_v151_agentic_live.json) |

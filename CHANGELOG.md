@@ -3,6 +3,26 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [16.7.0] - 2026-12-29
+
+### Added
+- **Strict Industrial Static Typing Gate (`100%` of `src/am_ua` — 141/141 Source Files)**:
+  - Upgraded both Linux (`ubuntu-latest`) and Windows (`windows-latest`) CI `mypy` jobs to enforce `--disallow-untyped-defs --strict-equality --no-implicit-optional --warn-redundant-casts` across every module in `src/am_ua` (annotated all remaining 27 untyped signatures across `__init__.py`, `cli.py`, `offloader_radar_ops.py`, `offloader_code_ops.py`, and `offloader_synth_ops.py`).
+- **Expanded Ruff Bug-Class CI Gate (`E9`, full Pyflakes `F` excl. `F401` facade re-exports, 20 critical Bugbear rules `B006..B034`, `W605`)**:
+  - Enforced across all 141 modules on both Linux and Windows CI.
+- **Resilient WSL2 Linux Kernel-Namespace Execution (`CLONE_NEWNET` + `CLONE_NEWPID`)** (`src/am_ua/execution/swebench_harness.py`, `hermetic_sandbox_bridge.py`, `continuous_eval.py`):
+  - Added `SWEBenchHarness.decode_wsl_output()` (cleanly decodes both UTF-8 Linux stdout/stderr and UTF-16LE `wsl.exe` host service errors), `is_transient_wsl_boot_error()`, and `run_wsl_namespace_command()` with automatic exponential backoff retry for transient WSL2 VM cold-boot errors (`Wsl/Service/CreateInstance/E_UNEXPECTED`, `HCS_E_*`) while never retrying genuine command failures.
+
+### Fixed
+- **Cross-OS Verifier Interpreter Routing Under Strict Isolation** (`src/am_ua/execution/continuous_eval.py`):
+  - Automatically routes `{PYTHON}` inside Terminal-Bench verifiers to `python3` whenever Docker or WSL2 namespace isolation is active (avoiding Windows `.exe` host paths inside Linux namespaces).
+- **Continuous Eval Markdown Scorecard Deduplication** (`src/am_ua/execution/continuous_eval.py`):
+  - Eliminated duplicate `pass@1` KPI row in `render_markdown_report()` when `attempts_per_task == 1`.
+- **SQLite WAL High-Contention `database is locked` Race** (`src/am_ua/runtime/daemon_queue.py`, `scheduler_receipts.py`):
+  - Serialized all `DurableDaemonQueue` DB writes/reads under `RLock` with deterministic `closing()` handle cleanup, moved `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;` to one-time `_init_schema()`, and set `PRAGMA busy_timeout=30000;` before any query (eliminating rare 12-thread contention `OperationalError: database is locked` on Windows).
+- **Unused F-String Cleanup** (`src/am_ua/execution/tla_formal_verifier.py`):
+  - Fixed `F541` f-string without placeholders under the expanded Ruff gate.
+
 ## [16.6.0] - 2026-12-29
 
 ### Added

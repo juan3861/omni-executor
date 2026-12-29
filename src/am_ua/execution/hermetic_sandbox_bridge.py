@@ -265,25 +265,22 @@ class HermeticSandboxBridge:
         if backend == "wsl_namespace_hermetic":
             from am_ua.execution.swebench_harness import SWEBenchHarness
 
-            wsl_cmd = SWEBenchHarness.build_wsl_namespace_command(ws_p, command, network_none=True)
-            proc = subprocess.run(
-                wsl_cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=max(10, int(timeout_s)),
-                check=False,
+            wsl_res = SWEBenchHarness.run_wsl_namespace_command(
+                ws_p,
+                command,
+                network_none=True,
+                timeout_s=max(10.0, float(timeout_s)),
             )
             return {
-                "ok": proc.returncode == 0,
-                "exit_code": proc.returncode,
-                "output": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip(),
+                "ok": bool(wsl_res["ok"]),
+                "exit_code": int(wsl_res["exit_code"]),
+                "output": str(wsl_res["output"]),
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 "sandbox": "wsl_namespace_hermetic",
                 "sandbox_policy": policy,
                 "isolated": True,
                 "blocked_fail_closed": False,
+                "transient_retries": int(wsl_res.get("transient_retries", 0)),
             }
 
         if backend == "hermetic_microvm":

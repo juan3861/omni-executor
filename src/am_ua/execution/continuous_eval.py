@@ -766,6 +766,7 @@ class ContinuousEvalStore:
             raise KeyError(f"Unknown run_id: {run_id!r}")
         s = run_rec.get("summary") or {}
         outcomes = self.get_outcomes(run_id)
+        k_label = str(s.get("pass_at_k_label", "pass@1") or "pass@1")
         lines = [
             f"# OmniExecutor Continuous Evaluation Report (`{run_id}`)",
             "",
@@ -779,7 +780,11 @@ class ContinuousEvalStore:
             "| :--- | ---: |",
             f"| Tasks Evaluated | `{s.get('tasks_evaluated', 0)}` (`{s.get('attempts_evaluated', 0)}` attempts) |",
             f"| `pass@1` | **`{float(s.get('pass_at_1', 0.0) or 0.0) * 100:.1f}%`** |",
-            f"| `{s.get('pass_at_k_label', 'pass@1')}` | **`{float(s.get('pass_at_k', 0.0) or 0.0) * 100:.1f}%`** |",
+            *(
+                [f"| `{k_label}` | **`{float(s.get('pass_at_k', 0.0) or 0.0) * 100:.1f}%`** |"]
+                if k_label != "pass@1"
+                else []
+            ),
             f"| Latency p50 / p95 | `{s.get('p50_latency_s', 0.0):.2f}s` / `{s.get('p95_latency_s', 0.0):.2f}s` |",
             f"| Total Tokens / Avg Turns | `{s.get('total_tokens', 0)}` / `{s.get('avg_turns', 0.0):.2f}` |",
             f"| Total Cost / Cost per Resolved | `\\${float(s.get('total_cost_usd', 0.0) or 0.0):.4f}` / `{s.get('cost_per_resolved_usd')}` |",
@@ -966,7 +971,8 @@ class ContinuousEvalHarness:
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.write_text(content, encoding="utf-8", newline="\n")
 
-        raw_cmd = _resolve_python_cmd(task.verify_cmd, python_exe).strip()
+        verifier_py = "python3" if (eff_docker or eff_wsl) else python_exe
+        raw_cmd = _resolve_python_cmd(task.verify_cmd, verifier_py).strip()
         if not raw_cmd:
             return False, False, False, False, "Missing verify_cmd for terminal_bench task"
 
@@ -988,16 +994,18 @@ class ContinuousEvalHarness:
                     check=False,
                 )
             elif eff_wsl and sys.platform == "win32":
-                cmd_list = SWEBenchHarness.build_wsl_namespace_command(ws, raw_cmd, network_none=True)
-                proc = subprocess.run(
-                    cmd_list,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=int(max(10.0, task.timeout_s)),
-                    check=False,
+                wsl_res = SWEBenchHarness.run_wsl_namespace_command(
+                    ws,
+                    raw_cmd,
+                    network_none=True,
+                    timeout_s=max(10.0, float(task.timeout_s)),
                 )
+                if wsl_res.get("timed_out"):
+                    return False, False, False, True, str(wsl_res.get("output") or "VERIFIER_TIMEOUT")
+                out = str(wsl_res.get("output") or "").strip()
+                kw_ok = all(k in out for k in task.expected_keywords if k)
+                ok = bool(wsl_res.get("ok")) and kw_ok
+                return ok, ok, True, False, out[-1500:]
             else:
                 proc = subprocess.run(
                     raw_cmd,

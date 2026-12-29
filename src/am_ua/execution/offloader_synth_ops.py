@@ -24,7 +24,7 @@ from am_ua.execution.offloader_shared import (
     _resolve_in_workspace,
 )
 
-def off_extract_document_structured(cls, workspace: Path, *, file_path: str) -> Dict[str, Any]:
+def off_extract_document_structured(cls: Any, workspace: Path, *, file_path: str) -> Dict[str, Any]:
     """Extract structured sections, tables, or records from docs without LLM tokens."""
     ws = Path(workspace).resolve()
     fp = _resolve_in_workspace(ws, file_path)
@@ -56,7 +56,7 @@ def off_extract_document_structured(cls, workspace: Path, *, file_path: str) -> 
     res = idx.query(fp.stem, top_k=5)
     return {"ok": True, "format": ext.lstrip("."), "knowledge_hits": res}
 
-def off_polyglot_outline(cls, workspace: Path, *, file_path: str) -> Dict[str, Any]:
+def off_polyglot_outline(cls: Any, workspace: Path, *, file_path: str) -> Dict[str, Any]:
     """Extract AST/symbol outline for a Python, JS/TS, Rust, or Go file."""
     ws = Path(workspace).resolve()
     fp = _resolve_in_workspace(ws, file_path)
@@ -83,7 +83,7 @@ def off_polyglot_outline(cls, workspace: Path, *, file_path: str) -> Dict[str, A
     }
 
 def off_libcst_safe_codemod(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     file_path: str,
@@ -121,7 +121,7 @@ def off_libcst_safe_codemod(
     return cls.structural_search_replace(ws, symbol_or_pattern=symbol_old, replacement=symbol_new, target=file_path)
 
 def off_replace_function_body(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     file_path: str,
@@ -222,7 +222,7 @@ def off_parse_pytest_output(raw_output: str) -> Dict[str, Any]:
     }
 
 def off_pytest_failure_diagnoser(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     target: str = ".",
@@ -307,7 +307,7 @@ def off__eval_constraint_ast(node: ast.AST, env: Dict[str, Any], *, z3_mod: Any 
     raise ValueError(f"Unsupported AST node in constraint: {type(node).__name__}")
 
 def off_z3_constraint_solve(
-    cls,
+    cls: Any,
     *,
     ints: Optional[List[str]] = None,
     reals: Optional[List[str]] = None,
@@ -353,7 +353,7 @@ def off_z3_constraint_solve(
     }
 
 def off_hypothesis_property_test(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     module_path: str,
@@ -424,7 +424,7 @@ def off_hypothesis_property_test(
         }
 
 def off_codegen_from_openapi(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     spec_path: str,
@@ -503,7 +503,7 @@ def off_codegen_from_openapi(
     return {"ok": True, "schemas_count": len(schemas), "operations_count": op_count, "written_to": out_rel, "code": code}
 
 def off_codegen_sql_to_python(
-    cls,
+    cls: Any,
     workspace: Path,
     *,
     schema_path: str,
@@ -560,7 +560,7 @@ def off_codegen_sql_to_python(
         out_rel = out_p.relative_to(ws).as_posix()
     return {"ok": True, "tables": table_names, "written_to": out_rel, "code": code}
 
-def off_os_sql_query(cls, workspace: Path, *, sql: str = "SELECT path, size_bytes FROM files ORDER BY size_bytes DESC LIMIT 20") -> Dict[str, Any]:
+def off_os_sql_query(cls: Any, workspace: Path, *, sql: str = "SELECT path, size_bytes FROM files ORDER BY size_bytes DESC LIMIT 20") -> Dict[str, Any]:
     """Expose workspace files and sanitized env vars as SQLite virtual tables (osquery-style)."""
     ws = Path(workspace).resolve()
     q_clean = sql.strip()

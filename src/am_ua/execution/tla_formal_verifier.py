@@ -541,7 +541,7 @@ class TLASpecTranspiler:
             liveness_defs.append(f"{prop_name} == {prop_expr}")
             liveness_names.append(prop_name)
 
-        fairness_suffix = f" /\\ WF_vars(Next)" if liveness_names else ""
+        fairness_suffix = " /\\ WF_vars(Next)" if liveness_names else ""
         spec_block = f"Spec == Init /\\ [][Next]_vars{fairness_suffix}"
 
         tla_sections: List[str] = [

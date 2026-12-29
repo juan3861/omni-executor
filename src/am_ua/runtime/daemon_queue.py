@@ -7,6 +7,7 @@ background daemon resilient to process restarts and OS reboots.
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -22,49 +23,52 @@ class DurableDaemonQueue:
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = Path(db_path).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._claim_lock = threading.Lock()
+        self._claim_lock = threading.RLock()
         self._init_schema()
 
-    def _connect(self, *, isolation_level: Any = "") -> sqlite3.Connection:
+    def _connect(self, *, isolation_level: Any = "", configure_wal: bool = False) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, isolation_level=isolation_level)
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA busy_timeout=15000;")
+        conn.execute("PRAGMA busy_timeout=30000;")
+        if configure_wal:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
         conn.row_factory = sqlite3.Row
         return conn
 
     def _init_schema(self) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS daemon_tasks (
-                    task_id TEXT PRIMARY KEY,
-                    objective TEXT NOT NULL,
-                    workspace TEXT NOT NULL,
-                    priority INTEGER NOT NULL DEFAULT 50,
-                    status TEXT NOT NULL DEFAULT 'queued',
-                    worker_id TEXT,
-                    scheduled_at REAL NOT NULL,
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL,
-                    attempts INTEGER NOT NULL DEFAULT 0,
-                    result_json TEXT,
-                    error_text TEXT,
-                    source TEXT DEFAULT 'cli'
+        with self._claim_lock, closing(self._connect(configure_wal=True)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS daemon_tasks (
+                        task_id TEXT PRIMARY KEY,
+                        objective TEXT NOT NULL,
+                        workspace TEXT NOT NULL,
+                        priority INTEGER NOT NULL DEFAULT 50,
+                        status TEXT NOT NULL DEFAULT 'queued',
+                        worker_id TEXT,
+                        scheduled_at REAL NOT NULL,
+                        created_at REAL NOT NULL,
+                        updated_at REAL NOT NULL,
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        result_json TEXT,
+                        error_text TEXT,
+                        source TEXT DEFAULT 'cli'
+                    )
+                    """
                 )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS daemon_webhooks (
-                    event_id TEXT PRIMARY KEY,
-                    source TEXT NOT NULL,
-                    event_type TEXT NOT NULL,
-                    payload_json TEXT NOT NULL,
-                    task_id TEXT,
-                    received_at REAL NOT NULL
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS daemon_webhooks (
+                        event_id TEXT PRIMARY KEY,
+                        source TEXT NOT NULL,
+                        event_type TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        task_id TEXT,
+                        received_at REAL NOT NULL
+                    )
+                    """
                 )
-                """
-            )
 
     def enqueue(
         self,
@@ -79,15 +83,16 @@ class DurableDaemonQueue:
         now = time.time()
         tid = task_id or f"dq-{uuid.uuid4().hex[:12]}"
         sched = now if scheduled_at is None else float(scheduled_at)
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO daemon_tasks
-                    (task_id, objective, workspace, priority, status, scheduled_at, created_at, updated_at, source)
-                VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)
-                """,
-                (tid, objective, str(workspace), int(priority), sched, now, now, source),
-            )
+        with self._claim_lock, closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO daemon_tasks
+                        (task_id, objective, workspace, priority, status, scheduled_at, created_at, updated_at, source)
+                    VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)
+                    """,
+                    (tid, objective, str(workspace), int(priority), sched, now, now, source),
+                )
         return tid
 
     def claim_next(self, worker_id: str, *, now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -134,38 +139,41 @@ class DurableDaemonQueue:
 
     def complete(self, task_id: str, result: Dict[str, Any]) -> None:
         now = time.time()
-        with self._connect() as conn:
-            conn.execute(
-                """
-                UPDATE daemon_tasks
-                SET status = 'completed', result_json = ?, updated_at = ?
-                WHERE task_id = ?
-                """,
-                (json.dumps(result, ensure_ascii=False, default=str), now, task_id),
-            )
+        with self._claim_lock, closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE daemon_tasks
+                    SET status = 'completed', result_json = ?, updated_at = ?
+                    WHERE task_id = ?
+                    """,
+                    (json.dumps(result, ensure_ascii=False, default=str), now, task_id),
+                )
 
     def fail(self, task_id: str, error: str, *, retry_delay_s: Optional[float] = None) -> None:
         now = time.time()
         if retry_delay_s is not None and retry_delay_s >= 0:
-            with self._connect() as conn:
-                conn.execute(
-                    """
-                    UPDATE daemon_tasks
-                    SET status = 'queued', error_text = ?, scheduled_at = ?, updated_at = ?
-                    WHERE task_id = ?
-                    """,
-                    (str(error)[:500], now + float(retry_delay_s), now, task_id),
-                )
+            with self._claim_lock, closing(self._connect()) as conn:
+                with conn:
+                    conn.execute(
+                        """
+                        UPDATE daemon_tasks
+                        SET status = 'queued', error_text = ?, scheduled_at = ?, updated_at = ?
+                        WHERE task_id = ?
+                        """,
+                        (str(error)[:500], now + float(retry_delay_s), now, task_id),
+                    )
         else:
-            with self._connect() as conn:
-                conn.execute(
-                    """
-                    UPDATE daemon_tasks
-                    SET status = 'failed', error_text = ?, updated_at = ?
-                    WHERE task_id = ?
-                    """,
-                    (str(error)[:500], now, task_id),
-                )
+            with self._claim_lock, closing(self._connect()) as conn:
+                with conn:
+                    conn.execute(
+                        """
+                        UPDATE daemon_tasks
+                        SET status = 'failed', error_text = ?, updated_at = ?
+                        WHERE task_id = ?
+                        """,
+                        (str(error)[:500], now, task_id),
+                    )
 
     def ingest_webhook(
         self,
@@ -180,18 +188,19 @@ class DurableDaemonQueue:
         eid = f"wh-{uuid.uuid4().hex[:12]}"
         objective = f"[WEBHOOK:{source}:{event_type}] {payload.get('summary') or payload.get('title') or json.dumps(payload, ensure_ascii=False)[:200]}"
         tid = self.enqueue(objective, workspace=workspace, priority=priority, source=f"webhook:{source}")
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO daemon_webhooks (event_id, source, event_type, payload_json, task_id, received_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (eid, source, event_type, json.dumps(payload, ensure_ascii=False, default=str), tid, time.time()),
-            )
+        with self._claim_lock, closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO daemon_webhooks (event_id, source, event_type, payload_json, task_id, received_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (eid, source, event_type, json.dumps(payload, ensure_ascii=False, default=str), tid, time.time()),
+                )
         return {"ok": True, "event_id": eid, "task_id": tid, "source": source, "event_type": event_type}
 
     def stats(self) -> Dict[str, int]:
-        with self._connect() as conn:
+        with self._claim_lock, closing(self._connect()) as conn:
             rows = conn.execute("SELECT status, COUNT(*) as cnt FROM daemon_tasks GROUP BY status").fetchall()
             out = {"queued": 0, "running": 0, "completed": 0, "failed": 0}
             for r in rows:
@@ -202,16 +211,17 @@ class DurableDaemonQueue:
         """Re-queue running tasks whose worker lease has exceeded `stale_after_s` without completion."""
         now = time.time() if now_ts is None else float(now_ts)
         cutoff = now - max(1.0, float(stale_after_s))
-        with self._connect() as conn:
-            cur = conn.execute(
-                """
-                UPDATE daemon_tasks
-                SET status = 'queued', worker_id = NULL, updated_at = ?
-                WHERE status = 'running' AND updated_at <= ?
-                """,
-                (now, cutoff),
-            )
-            return int(cur.rowcount or 0)
+        with self._claim_lock, closing(self._connect()) as conn:
+            with conn:
+                cur = conn.execute(
+                    """
+                    UPDATE daemon_tasks
+                    SET status = 'queued', worker_id = NULL, updated_at = ?
+                    WHERE status = 'running' AND updated_at <= ?
+                    """,
+                    (now, cutoff),
+                )
+                return int(cur.rowcount or 0)
 
     def run_worker_once(
         self,
