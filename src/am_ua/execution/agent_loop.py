@@ -847,6 +847,8 @@ class AgentLoop:
         has_mutated_files = False
         post_edit_test_passes = 0
         post_edit_test_fail_streak = 0
+        seen_check_failure = False
+        post_edit_adhoc_probe_passed = False
 
         for turn in range(1, max_turns + 1):
             if steering is not None:
@@ -863,7 +865,7 @@ class AgentLoop:
             messages = self._safe_compact_messages(messages)
             rt_events.emit("turn-started", snapshot=watchdog.snapshot(), iteration=turn)
             has_edits_so_far = any(
-                bool(e.get("ok")) and e.get("tool") in ("write_file", "replace_in_file") for e in tool_log
+                bool(e.get("ok")) and e.get("tool") in ("write_file", "replace_in_file", "apply_patch") for e in tool_log
             )
             cur_stage = stage_handbook.infer_stage(
                 turn=turn,
@@ -1588,6 +1590,7 @@ class AgentLoop:
                                     has_mutated_files = True
                                     post_edit_test_passes = 0
                                     post_edit_test_fail_streak = 0
+                                    post_edit_adhoc_probe_passed = False
                                 if tool == "run" and isinstance(obs, dict):
                                     out_txt = str(obs.get("output") or obs.get("stderr") or "")
                                     miss_hint = self._extract_missing_symbol_guidance(out_txt, ws.ws)
@@ -1598,11 +1601,19 @@ class AgentLoop:
                                         tok in run_cmd_low
                                         for tok in ("pytest", "python", "unittest", "test", "node ", "cargo ", "go test", "npm test")
                                     )
+                                    is_adhoc_probe = any(
+                                        tok in f" {run_cmd_low} "
+                                        for tok in (" -c ", "assert ", "node -e ")
+                                    )
                                     if obs.get("exit_code") == 0 and has_mutated_files and is_check_cmd:
                                         post_edit_test_passes += 1
                                         post_edit_test_fail_streak = 0
                                         turn_had_passing_check = True
+                                        if is_adhoc_probe:
+                                            post_edit_adhoc_probe_passed = True
                                     elif obs.get("exit_code") not in (0, None):
+                                        if is_check_cmd:
+                                            seen_check_failure = True
                                         if has_mutated_files and is_check_cmd:
                                             post_edit_test_fail_streak += 1
                                             post_edit_test_passes = 0
@@ -1666,11 +1677,20 @@ class AgentLoop:
                         "since your last file edit. Call `finish` immediately on this turn without repeating checks.]"
                     )
                 elif post_edit_test_passes == 1 and turn_had_passing_check:
-                    conv_nudge = (
-                        "[POST_EDIT_TESTS_PASSING: Your edited code passed execution (exit_code=0). "
-                        "If all prompt requirements and edge cases are satisfied, call `finish` now — "
-                        "avoid burning extra turns on redundant reads or repeated test runs.]"
-                    )
+                    if not seen_check_failure and not post_edit_adhoc_probe_passed and turn < max_turns - 2:
+                        conv_nudge = (
+                            "[POST_EDIT_TESTS_PASSING — REQUIREMENT_SELF_TEST_RECOMMENDED: Existing tests exited 0 "
+                            "(confirming no regressions), but existing tests often do not cover newly requested features or subtle edge cases. "
+                            "Before calling `finish`, run ONE concise `python -c` adversarial check (do NOT modify existing test files) "
+                            "verifying every requirement, error class, isolation/immutability invariant, and boundary case from the objective; "
+                            "if all assertions pass, call `finish` immediately.]"
+                        )
+                    else:
+                        conv_nudge = (
+                            "[POST_EDIT_TESTS_PASSING: Your edited code passed execution (exit_code=0). "
+                            "If all prompt requirements and edge cases are satisfied, call `finish` now — "
+                            "avoid burning extra turns on redundant reads or repeated test runs.]"
+                        )
                 elif post_edit_test_fail_streak >= 2 and turn_had_failing_check:
                     conv_nudge = (
                         f"[CONSECUTIVE_TEST_FAILURE_RESET: Tests have failed {post_edit_test_fail_streak} consecutive runs. "

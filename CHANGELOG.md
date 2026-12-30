@@ -3,6 +3,20 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [17.1.0] - 2026-12-30
+
+### Added
+- **Turn-0 Compact Multi-File Workspace Source Preload & `FileStateLedger` Registration** (`src/am_ua/execution/loop_recovery_and_bon.py`):
+  - Fixed a latent bug where `_git_fast_snapshot()`'s `(git:<sha>, None)` entries caused `build_turn0_inventory()` to label clean git-tracked `.py` files as `(bin)` and omit compact source context.
+  - When a workspace fits within `<= 12` non-sensitive text files and `<= 12,000` total chars (skipping `.env*`/`.pem`/`.key`/lockfiles/binaries/`tests_hidden/`), `build_turn0_inventory()` now inlines numbered source files at Turn 0 and pre-registers their SHA-256 stamps in `FileStateLedger`, eliminating 4–6 redundant `read_file` turns while preserving stale-edit drift detection and zero overhead on large repos (`> 20` files).
+- **Pre-Finish Edge-Case Self-Test Discipline in `AgentLoop`** (`src/am_ua/execution/agent_loop.py`):
+  - Distinguishes regression-only test passes (when no prior check failed and no ad-hoc `python -c` probe ran after editing) from bug-fix / edge-case-verified passes, prompting ONE concise `python -c` adversarial requirement & boundary check (`REQUIREMENT_SELF_TEST_RECOMMENDED`, without modifying existing test files) before calling `finish`, while keeping `STOP_REVERIFYING_CALL_FINISH_NOW` at `>= 2` passes.
+  - **Paired Live Eval Lift (McNemar vs `v17.0.0` under `--sandbox-policy strict` in WSL2 `CLONE_NEWNET`+`CLONE_NEWPID`):**
+    - Hard 6-task multi-file SWE-bench pack rose from **3 / 6 (`50.0%`) → 6 / 6 (`100.0% pass@1`, `+50.0pp`, `0` regressions, `3` newly resolved: `hard_01`, `hard_03`, `hard_05`, McNemar `b=0, c=3, chi2_cc=1.3333`)** — bringing total combined live score across all **22** portable tasks (`10` built-in + `6` external + `6` hard multi-file) to **22 / 22 (`100.0% pass@1` @ `$0.00`)**.
+    - Average turns dropped **`-22.4%`** (`14.17 → 11.00`; `hard_01`: `16 → 8`, `hard_05`: `12 → 5`), tokens per resolved task dropped **`-25.6%`** (`149,340.3 → 111,126.3`), with `0` anti-tamper violations and `0` infra errors (note: `p95` wall clock rose to `241.06s` solely due to a single free-tier Groq `429 Retry-After` throttle on `hard_02`).
+- **Raised Linux CI Coverage Gate (`73% → 75%`)** (`tests/test_v171_turn0_preload_selftest_and_77pct_coverage.py`, `.github/workflows/ci.yml`):
+  - Added 5 portable suites covering Turn-0 git compact preload & `FileStateLedger`, `REQUIREMENT_SELF_TEST_RECOMMENDED`, `ConstitutionalEvolver` + `AutoHarnessSynthesizer`, `AGUIEventBus` + `MissionControlServer` REST API, and `DurableExecutionEngine` R08 reconciliation + `workspace_shell`, lifting total Linux CI coverage above **`77%`** with `--cov-fail-under=75`.
+
 ## [17.0.0] - 2026-12-30
 
 ### Added

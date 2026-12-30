@@ -92,10 +92,13 @@ def compose_system_prompt(
     out = "\n".join(kept)
     if native_tools:
         out += (
-            "\n11. NATIVE PARALLEL TOOL CALLING: Invoke tools directly via native tool calls (emit multiple "
-            "parallel read_file/search/list_dir calls in one turn to inspect files concurrently). Prefer surgical "
-            "replace_in_file over write_file; never emit literal \\\\n instead of real newlines; run ad-hoc checks "
-            "via `python -c`; call `finish` only after verification passes."
+            "\n11. NATIVE PARALLEL TOOL CALLING & MULTI-FILE DISCIPLINE: Invoke tools directly via native tool calls "
+            "(emit multiple parallel read_file/search/list_dir or batched replace_in_file calls in one turn). "
+            "If a COMPACT WORKSPACE SOURCE SNAPSHOT is already included at Turn 0, skip redundant read_file calls on "
+            "unchanged files and proceed directly to design and surgical edits. Prefer surgical replace_in_file or "
+            "apply_patch over write_file; never emit literal \\\\n instead of real newlines; run ad-hoc requirement "
+            "and edge-case checks via `python -c` (never modify existing test files unless explicitly asked); call "
+            "`finish` only after both regression tests and edge-case checks pass."
         )
     else:
         out += (
@@ -111,8 +114,32 @@ def compose_system_prompt(
     return out
 
 
-def build_turn0_inventory(ws: WorkspaceTools, before: Dict[str, Tuple[str, Optional[str]]]) -> str:
-    """Pre-seed workspace file tree (+ RepoMap on small repos) so Turn 1 skips blind list_dir."""
+_TURN0_PRELOAD_SKIP_NAMES = frozenset({
+    "uv.lock",
+    "poetry.lock",
+    "pipfile.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "cargo.lock",
+    "composer.lock",
+})
+
+_TURN0_PRELOAD_SENSITIVE_RE = re.compile(
+    r"(?:^|/)(?:\.env(?:\.[^/]*)?|id_rsa(?:\.pub)?|.*\.pem|.*\.key|.*credentials.*|.*secret.*)$",
+    re.IGNORECASE,
+)
+
+
+def build_turn0_inventory(
+    ws: WorkspaceTools,
+    before: Dict[str, Tuple[str, Optional[str]]],
+    *,
+    max_preload_files: int = 12,
+    max_preload_total_chars: int = 12_000,
+    max_preload_file_chars: int = 6_000,
+) -> str:
+    """Pre-seed workspace file tree (+ inline compact source snapshot on small repos or RepoMap)."""
     rels = sorted(
         r for r in before
         if not r.startswith(("tests_hidden/", ".am_"))
@@ -124,7 +151,14 @@ def build_turn0_inventory(ws: WorkspaceTools, before: Dict[str, Tuple[str, Optio
     items = []
     for r in rels[:35]:
         txt = (before.get(r) or ("", None))[1]
-        sz = f"{len(txt)}ch" if txt is not None else "bin"
+        if txt is not None:
+            sz = f"{len(txt)}ch"
+        else:
+            fp = ws.ws / r
+            try:
+                sz = f"{fp.stat().st_size}B" if fp.is_file() else "bin"
+            except OSError:
+                sz = "bin"
         items.append(f"{r} ({sz})")
     block = f"WORKSPACE FILES ({len(rels)}): " + ", ".join(items)
     if len(rels) > 35:
@@ -155,7 +189,64 @@ def build_turn0_inventory(ws: WorkspaceTools, before: Dict[str, Tuple[str, Optio
     if hints:
         block += "\nTOOLCHAIN HINTS: " + "; ".join(hints)
 
-    if len(rels) <= 15 and ws._repo_mapper_factory is not None:
+    # Compact multi-file source preload (v17.1.0): when the whole text workspace fits in
+    # <= max_preload_files and <= max_preload_total_chars, inline numbered file contents at Turn 0
+    # so the agent gets holistic cross-module visibility without burning 4-6 read_file turns.
+    # Note: git fast snapshots store `(git:<sha>, None)` for clean tracked files, so read compact
+    # files directly from disk only when total workspace file count is small (`<= max_preload_files + 8`).
+    preload_candidates: List[Tuple[str, str]] = []
+    preload_total = 0
+    can_preload = len(rels) <= (max_preload_files + 8)
+    if can_preload:
+        for r in rels:
+            fname_low = Path(r).name.lower()
+            if fname_low in _TURN0_PRELOAD_SKIP_NAMES or _TURN0_PRELOAD_SENSITIVE_RE.search(r):
+                continue
+            if r.endswith((".min.js", ".min.css", ".map", ".gitignore")):
+                continue
+            txt = (before.get(r) or ("", None))[1]
+            if txt is None:
+                fp = ws.ws / r
+                try:
+                    if not fp.is_file():
+                        continue
+                    fsize = fp.stat().st_size
+                    if fsize > max_preload_file_chars:
+                        can_preload = False
+                        break
+                    raw_bytes = fp.read_bytes()
+                    if b"\x00" in raw_bytes:
+                        continue
+                    txt = raw_bytes.decode("utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+            if "\x00" in txt:
+                continue
+            if len(txt) > max_preload_file_chars:
+                can_preload = False
+                break
+            preload_total += len(txt)
+            if preload_total > max_preload_total_chars or len(preload_candidates) >= max_preload_files:
+                can_preload = False
+                break
+            preload_candidates.append((r, txt))
+
+    if can_preload and preload_candidates:
+        ledger = getattr(ws, "_file_ledger", None)
+        snap_parts = [
+            "\nCOMPACT WORKSPACE SOURCE SNAPSHOT (preloaded at Turn 0 — no need to re-read unchanged files; edit directly with replace_in_file/apply_patch):"
+        ]
+        for r, txt in preload_candidates:
+            if ledger is not None:
+                try:
+                    ledger.record_read(ws.ws / r)
+                except Exception:
+                    pass
+            lines = txt.splitlines()
+            numbered = "\n".join(f"{i}: {ln}" for i, ln in enumerate(lines, 1)) if lines else "(empty)"
+            snap_parts.append(f"=== {r} ===\n{numbered}")
+        block += "\n".join(snap_parts)
+    elif len(rels) <= 15 and ws._repo_mapper_factory is not None:
         try:
             rm_res = ws.repo_map({"max_chars": 1000})
             rm_txt = str(rm_res.get("map") or "").strip()
