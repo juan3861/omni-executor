@@ -32,7 +32,7 @@ def _resolve_package_version() -> str:
 
         return version("omni-executor")
     except Exception:
-        return "16.9.0"
+        return "17.0.0"
 
 
 __version__ = _resolve_package_version()

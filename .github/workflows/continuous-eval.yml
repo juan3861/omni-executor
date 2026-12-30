@@ -103,27 +103,30 @@ jobs:
               check=True
           )
 
-          # 4. External 6-task JSONL pack self-qualification (Oracle 100% & Anti-Vacuity 0%)
-          ext_pack = "benchmarks/external_eval_pack_v168.jsonl"
-          p_ext_o = subprocess.run(
-              [sys.executable, "-m", "am_ua.cli", "--ndjson", "eval", "run",
-               "--dataset", ext_pack, "--mode", "oracle", "--label", "ci-ext6-oracle",
-               "--concurrency", "2", "--db", db],
-              capture_output=True, text=True, check=False
-          )
-          assert p_ext_o.returncode == 0, p_ext_o.stderr[-1500:]
-          ext_o = json.loads(p_ext_o.stdout.strip().splitlines()[-1])
-          assert ext_o["summary"]["tasks_evaluated"] == 6 and ext_o["summary"]["pass_at_1"] == 1.0, ext_o["summary"]
-          p_ext_n = subprocess.run(
-              [sys.executable, "-m", "am_ua.cli", "--ndjson", "eval", "run",
-               "--dataset", ext_pack, "--mode", "baseline_noop", "--label", "ci-ext6-noop",
-               "--concurrency", "2", "--db", db],
-              capture_output=True, text=True, check=False
-          )
-          assert p_ext_n.returncode == 0, p_ext_n.stderr[-1500:]
-          ext_n = json.loads(p_ext_n.stdout.strip().splitlines()[-1])
-          assert ext_n["summary"]["pass_at_1"] == 0.0, ext_n["summary"]
-          print("EXTERNAL_6_PACK_QUALIFIED:", ext_o["summary"]["pass_at_1"], ext_n["summary"]["pass_at_1"])
+          # 4. External 6-task JSONL pack & Hard 6-task multi-file pack self-qualification (Oracle 100% & Anti-Vacuity 0%)
+          for pack_label, pack_path in (
+              ("ext6", "benchmarks/external_eval_pack_v168.jsonl"),
+              ("hard6", "benchmarks/hard_multifile_pack_v170.jsonl"),
+          ):
+              p_ext_o = subprocess.run(
+                  [sys.executable, "-m", "am_ua.cli", "--ndjson", "eval", "run",
+                   "--dataset", pack_path, "--mode", "oracle", "--label", f"ci-{pack_label}-oracle",
+                   "--concurrency", "2", "--db", db],
+                  capture_output=True, text=True, check=False
+              )
+              assert p_ext_o.returncode == 0, p_ext_o.stderr[-1500:]
+              ext_o = json.loads(p_ext_o.stdout.strip().splitlines()[-1])
+              assert ext_o["summary"]["tasks_evaluated"] == 6 and ext_o["summary"]["pass_at_1"] == 1.0, ext_o["summary"]
+              p_ext_n = subprocess.run(
+                  [sys.executable, "-m", "am_ua.cli", "--ndjson", "eval", "run",
+                   "--dataset", pack_path, "--mode", "baseline_noop", "--label", f"ci-{pack_label}-noop",
+                   "--concurrency", "2", "--db", db],
+                  capture_output=True, text=True, check=False
+              )
+              assert p_ext_n.returncode == 0, p_ext_n.stderr[-1500:]
+              ext_n = json.loads(p_ext_n.stdout.strip().splitlines()[-1])
+              assert ext_n["summary"]["pass_at_1"] == 0.0, ext_n["summary"]
+              print(f"PACK_{pack_label.upper()}_QUALIFIED:", ext_o["summary"]["pass_at_1"], ext_n["summary"]["pass_at_1"])
 
           summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary_file and pathlib.Path("eval_oracle_report.md").is_file():

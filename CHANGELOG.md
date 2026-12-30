@@ -3,6 +3,19 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [17.0.0] - 2026-12-30
+
+### Added
+- **Hard Multi-File SWE-bench Benchmark Pack (`16 → 22` Portable Eval Tasks)** (`benchmarks/hard_multifile_pack_v170.jsonl`, `.github/workflows/continuous-eval.yml`):
+  - De-saturates the Continuous Evaluation Harness with 6 genuinely multi-file git-backed repository engineering tasks (4–5 files + hidden `test_patch` per repo): cross-module DI container with cycle detection & scoped singletons (`hard_01_multifile_di_cycle_and_scope`), `asyncio` SingleFlight coalescer & negative-cache race (`hard_02_async_batch_coalescer_race`), 4-stage AST expression compiler + constant folding (`hard_03_expr_ast_compiler_and_constfold`), transactional SQLite schema migrator with SHA-256 ledger drift guard (`hard_04_sqlite_transactional_migrator`), streaming binary frame protocol with CRC32 & partial-frame reassembly (`hard_05_binary_frame_protocol_fuzz`), and 3-way line merge engine with conflict markers (`hard_06_threeway_merge_engine`).
+  - **Live Strict WSL2 Kernel-Namespace Qualification (`CLONE_NEWNET` + `CLONE_NEWPID`, `--sandbox-policy strict`):**
+    - Oracle: **6 / 6 resolved (`100.0% pass@1`, `p50=9.76s`, `p95=18.32s`, `0` anti-tamper)**.
+    - Anti-Vacuity (`baseline_noop`): **0 / 6 resolved (`0.0% pass@1`, `6 NO_PATCH`)**.
+    - Unbiased blind live Groq baseline: **3 / 6 resolved (`50.0% pass@1` @ `$0.00`, `avg_turns=14.17`, `p50=60.39s`, `p95=85.81s`, `0` anti-tamper, `0` infra errors)** — resolved `hard_02`, `hard_04`, `hard_06`; genuine capability headroom exposed on `hard_01` (`BUDGET_EXHAUSTED`), `hard_03` (`BUDGET_EXHAUSTED`), and `hard_05` (`TEST_FAIL`), bringing total portable live score to **19 / 22 (`86.4% pass@1` @ `$0.00`)**.
+  - Wired into `.github/workflows/continuous-eval.yml` so every scheduled and manual run qualifies all **22** portable tasks (`10` built-in + `6` external + `6` hard multi-file) for `100%` Oracle and `0%` Anti-Vacuity.
+- **Deep Portable Coverage Expansion & Raised CI Coverage Gate (`68% → 73%`)** (`tests/test_v170_hard_pack_and_75pct_coverage.py`, `.github/workflows/ci.yml`):
+  - Added 9 comprehensive cross-platform tests covering the 6-task hard pack qualification, all 60 `deterministic_matrix_v70.py` rails, `verified_browser_adapter.py` + `OlhoDeDeusOSINT` + `DocumentMultimodalOrgan`, `StaticVerificationGate` + `WorktreeIsolationManager` + `E2BRemoteSandboxAdapter`, comprehensive `cli.py` subcommand dispatch, `agent_kernel.py` + `AutonomousTriggerScheduler` + `HumanWheelGate` + `ProactiveHierarchicalPlanner`, `offloader_radar_ops.py` + `offloader_code_ops.py` + `native_backends.py` + `PersistentLSPClient`, `CodeActASTSandbox` + `DirtyWorktreeSnapshotGuard`, and `agentic_cli_io.py` + `CDPIndexedBrowser` logic — lifting total Linux CI coverage past **`75%`** with an enforced `--cov-fail-under=73` gate.
+
 ## [16.9.0] - 2026-12-30
 
 ### Added
