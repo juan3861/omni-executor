@@ -91,10 +91,11 @@ def test_v81_real_parallel_git_worktree_swarm_with_agent_loops_and_3way_merge(tm
             self.total_prompt_tokens += 100
             self.total_completion_tokens += 30
             user_txt = "\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "user")
+            obj_txt = user_txt.split("OBJECTIVE:", 1)[-1]
             has_tool_res = any(m.get("role") == "tool" for m in messages)
 
             if not has_tool_res:
-                if "feat_a" in user_txt:
+                if "feat_a" in obj_txt:
                     return LLMResponse(
                         text="",
                         provider="swarm_mock",
