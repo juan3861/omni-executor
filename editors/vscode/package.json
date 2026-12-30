@@ -1,0 +1,85 @@
+{
+  "name": "omni-executor-vscode",
+  "displayName": "OmniExecutor Agent",
+  "description": "Thin-client IDE bridge connecting VS Code, Cursor, and Windsurf to OmniExecutor App-Server over loopback WebSocket JSON-RPC 2.0.",
+  "version": "18.0.0",
+  "publisher": "omni-executor",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Programming Languages",
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:omniSessionView",
+    "onCommand:omni.connect",
+    "onCommand:omni.spec",
+    "onCommand:omni.worktree",
+    "onCommand:omni.eval"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "omniExecutor",
+          "title": "OmniExecutor",
+          "icon": "media/omni.svg"
+        }
+      ]
+    },
+    "views": {
+      "omniExecutor": [
+        {
+          "type": "webview",
+          "id": "omniSessionView",
+          "name": "OmniExecutor Session"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "omni.connect",
+        "title": "OmniExecutor: Connect to App-Server"
+      },
+      {
+        "command": "omni.spec",
+        "title": "OmniExecutor: Run /spec Workflow"
+      },
+      {
+        "command": "omni.worktree",
+        "title": "OmniExecutor: Open Isolated /worktree Session"
+      },
+      {
+        "command": "omni.eval",
+        "title": "OmniExecutor: Run Continuous /eval"
+      },
+      {
+        "command": "omni.approveDiff",
+        "title": "OmniExecutor: Approve Pending Diff"
+      },
+      {
+        "command": "omni.rejectDiff",
+        "title": "OmniExecutor: Reject Pending Diff"
+      }
+    ],
+    "configuration": {
+      "title": "OmniExecutor",
+      "properties": {
+        "omni.appServerUrl": {
+          "type": "string",
+          "default": "ws://127.0.0.1:8777/ws",
+          "description": "Loopback WebSocket endpoint of `omni app-server`."
+        },
+        "omni.token": {
+          "type": "string",
+          "default": "",
+          "description": "Bearer token printed by `omni app-server`."
+        }
+      }
+    }
+  }
+}

@@ -144,6 +144,17 @@ from .os_kernel_sandbox import (
     probe_windows_kernel_sandbox,
     run_windows_job_restricted_sandbox,
 )
+from .mcp_protocol_2026 import (
+    MCP_PROTOCOL_VERSION_2025,
+    MCPElicitationHandler,
+    MCPSamplingHandler,
+    OAuth21PKCEClient,
+    OAuthTokenBundle,
+    PKCEPair,
+    dispatch_mcp_server_initiated_request,
+    generate_pkce_pair,
+    validate_elicitation_schema,
+)
 
 __all__ = [
     "AdaptiveSkillForge",
@@ -230,4 +241,13 @@ __all__ = [
     "probe_linux_landlock_abi",
     "probe_windows_kernel_sandbox",
     "run_windows_job_restricted_sandbox",
+    "MCP_PROTOCOL_VERSION_2025",
+    "MCPElicitationHandler",
+    "MCPSamplingHandler",
+    "OAuth21PKCEClient",
+    "OAuthTokenBundle",
+    "PKCEPair",
+    "dispatch_mcp_server_initiated_request",
+    "generate_pkce_pair",
+    "validate_elicitation_schema",
 ]

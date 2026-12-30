@@ -3,6 +3,20 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [18.0.0] - 2026-12-30
+
+### Added
+- **Full MCP 2025/2026 Bidirectional Protocol & OAuth 2.1 PKCE** (`src/am_ua/execution/mcp_protocol_2026.py`, `src/am_ua/execution/mcp_federation.py`):
+  - Implemented governed **`sampling/createMessage`** (`MCPSamplingHandler` with per-call token cap, USD budget enforcement, approval hook, and secret redaction) and **`elicitation/create`** (`MCPElicitationHandler` with strict zero-dep JSON Schema validation and `accept`/`decline`/`cancel` outcomes).
+  - Implemented **OAuth 2.1 + PKCE (`S256`)** (`OAuth21PKCEClient`: RFC 7636 verifier/challenge, SSRF-guarded HTTPS enforcement, RFC 9728 `/.well-known/oauth-protected-resource` discovery, code exchange, refresh rotation, and encrypted storage inside `BlindSecretVault` with automatic token refresh in `MCPFederationHub.get_oauth_authorization_header()`).
+  - Upgraded the built-in MCP stdio server `initialize` response to `protocolVersion: "2025-06-18"` advertising `sampling` and `elicitation` capabilities.
+- **Pure-Stdlib RFC 6455 WebSocket App-Server (`omni app-server`)** (`src/am_ua/runtime/app_server.py`, `src/am_ua/cli.py`):
+  - Loopback (`127.0.0.1`) RFC 6455 WebSocket + JSON-RPC 2.0 multi-surface control plane with constant-time Bearer token auth, HTTP `/health`, `PING`/`PONG`/`CLOSE` framing, multi-client event broadcasting (`omni/event`), and unified RPC methods (`initialize`, `session/create|list|get|fork`, `approval/request|respond|list`, `elicitation/request|respond`, `events/broadcast`, `spec/list`, `agents/list`, `sandbox/probe`).
+  - Added CLI subcommand `omni app-server [--host] [--port] [--token] [--no-block]` (**41** CLI subcommands total).
+- **Thin-Client IDE Extension Scaffold** (`editors/vscode/`):
+  - VS Code / Cursor / Windsurf thin-client extension (`package.json`, `src/extension.js`, `media/omni.svg`, `README.md`) connecting over WebSocket JSON-RPC 2.0 to `omni app-server` with sidebar session panel, diff Approve/Reject buttons, and `/spec`, `/worktree`, `/eval` commands.
+- **Test Suite & Static Gates** (`tests/test_v180_mcp_2026_app_server_and_ide_bridge.py`): live WebSocket + OAuth 2.1 + MCP bidirectional + Node.js extension smoke tests; strict `mypy` gate covers **149** source files (`win32` + `linux`).
+
 ## [17.3.0] - 2026-12-30
 
 ### Added

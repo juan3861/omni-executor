@@ -217,6 +217,44 @@ def main(argv: list[str] | None = None) -> int:
             emit_cli_result(sb_res, compact_ndjson=True if ndjson_mode else None)
             return 0 if sb_res.get("ok") else 1
 
+    if args.cmd == "app-server":
+        from am_ua.runtime.app_server import OmniAppServer
+
+        ws_as = Path(args.workspace).resolve()
+        app_srv = OmniAppServer(
+            ws_as,
+            host=str(args.host),
+            port=int(args.port),
+            auth_token=(str(args.token).strip() or None),
+        )
+        info_as = app_srv.start()
+        emit_cli_result(
+            {
+                "ok": True,
+                "service": "omni-app-server",
+                "version": "18.0.0",
+                "ws_url": info_as["ws_url"],
+                "health_url": info_as["health_url"],
+                "port": info_as["port"],
+                "token": app_srv.auth_token,
+                "workspace": str(ws_as),
+            },
+            compact_ndjson=True if ndjson_mode else None,
+        )
+        if args.no_block:
+            app_srv.stop()
+            return 0
+        try:
+            import time as _t
+
+            while app_srv.is_running:
+                _t.sleep(0.5)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            app_srv.stop()
+        return 0
+
     if args.cmd == "telemetry":
         from am_ua.execution.otel_tracing import OmniTracer, summarize_trace_dir
 

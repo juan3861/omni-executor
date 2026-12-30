@@ -19,6 +19,13 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from am_ua.execution.adaptive_skills import AdaptiveSkillForge
+from am_ua.execution.mcp_protocol_2026 import (
+    MCP_PROTOCOL_VERSION_2025,
+    MCPElicitationHandler,
+    MCPSamplingHandler,
+    OAuth21PKCEClient,
+    dispatch_mcp_server_initiated_request,
+)
 from am_ua.execution.pc_automation import PCAutomationEngine
 from am_ua.perception.polyglot_repomap import MCPStdioClient
 from am_ua.security.secret_redactor import DEFAULT_SECRET_REDACTOR
@@ -43,6 +50,9 @@ class MCPFederationHub:
         self._sessions: Dict[str, MCPStdioClient] = {}
         self._failures: Dict[str, int] = {}
         self._circuit_until: Dict[str, float] = {}
+        self._oauth_clients: Dict[str, OAuth21PKCEClient] = {}
+        self.sampling_handler: Optional[MCPSamplingHandler] = None
+        self.elicitation_handler: Optional[MCPElicitationHandler] = None
         self._lock = threading.RLock()
         if self.config_path and self.config_path.is_file():
             self._load_config(self.config_path)
@@ -245,12 +255,57 @@ class MCPFederationHub:
             timeout_s=timeout_s,
         )
 
+    def configure_bidirectional_handlers(
+        self,
+        *,
+        sampling_handler: Optional[MCPSamplingHandler] = None,
+        elicitation_handler: Optional[MCPElicitationHandler] = None,
+    ) -> None:
+        """Attach governed MCP 2025/2026 `sampling/createMessage` and `elicitation/create` handlers."""
+        with self._lock:
+            if sampling_handler is not None:
+                self.sampling_handler = sampling_handler
+            if elicitation_handler is not None:
+                self.elicitation_handler = elicitation_handler
+
+    def register_oauth_client(self, server_name: str, client: OAuth21PKCEClient) -> None:
+        """Attach an OAuth 2.1 + PKCE client to a remote MCP server entry."""
+        with self._lock:
+            self._oauth_clients[server_name] = client
+
+    def get_oauth_authorization_header(self, server_name: str) -> Optional[str]:
+        """Return a valid `Bearer <token>` header from BlindSecretVault (refreshing if expired)."""
+        with self._lock:
+            oauth = self._oauth_clients.get(server_name)
+        if oauth is None:
+            return None
+        bundle = oauth.load_from_vault(server_name)
+        if bundle is None:
+            return None
+        if bundle.is_expired() and bundle.refresh_token:
+            bundle = oauth.refresh_access_token(bundle.refresh_token)
+            oauth.save_to_vault(server_name, bundle)
+        if not bundle.access_token:
+            return None
+        return f"{bundle.token_type or 'Bearer'} {bundle.access_token}"
+
+    def handle_server_request(self, msg: Dict[str, Any]) -> Dict[str, Any]:
+        """Handle server-initiated `sampling/createMessage` or `elicitation/create` JSON-RPC requests."""
+        return dispatch_mcp_server_initiated_request(
+            msg,
+            sampling_handler=self.sampling_handler,
+            elicitation_handler=self.elicitation_handler,
+        )
+
     def session_status(self) -> Dict[str, Any]:
         with self._lock:
             return {
                 "persistent": self.persistent,
                 "active_sessions": {n: c.is_alive() for n, c in self._sessions.items()},
                 "open_circuits": {n: True for n in list(self._servers) if self._is_circuit_open(n)},
+                "bidirectional_sampling": self.sampling_handler is not None,
+                "bidirectional_elicitation": self.elicitation_handler is not None,
+                "oauth_servers": sorted(self._oauth_clients.keys()),
             }
 
 
@@ -384,11 +439,17 @@ class AetherMindMCPServer:
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+                    "protocolVersion": MCP_PROTOCOL_VERSION_2025,
+                    "capabilities": {
+                        "tools": {},
+                        "resources": {},
+                        "prompts": {},
+                        "sampling": {},
+                        "elicitation": {},
+                    },
                     "serverInfo": {
                         "name": "omni-executor-mcp",
-                        "version": "3.5.0",
+                        "version": "18.0.0",
                     },
                 },
             }

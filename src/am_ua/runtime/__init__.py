@@ -80,6 +80,12 @@ from .infinite_agent import (
     build_llm_strategist,
 )
 from .session_store import SessionConversationStore
+from .app_server import (
+    OmniAppServer,
+    compute_websocket_accept,
+    encode_ws_frame,
+    read_ws_frame,
+)
 
 __all__ = [
     "AdaptiveTaskPoller",
@@ -145,4 +151,9 @@ __all__ = [
     "slugify_label",
     "supports_inline_images",
     "update_omni_context",
+    "SessionConversationStore",
+    "OmniAppServer",
+    "compute_websocket_accept",
+    "encode_ws_frame",
+    "read_ws_frame",
 ]

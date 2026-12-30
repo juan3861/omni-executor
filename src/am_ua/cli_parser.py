@@ -413,6 +413,13 @@ def build_cli_parser(root: Path) -> Tuple[argparse.ArgumentParser, Any]:
     p_sb.add_argument("--memory-mb", type=int, default=512, help="Memory cap in MB (default 512)")
     p_sb.add_argument("--timeout", type=float, default=60.0, help="Execution timeout in seconds")
 
+    p_app = sub.add_parser("app-server", help="Start pure-stdlib RFC 6455 WebSocket JSON-RPC 2.0 multi-surface control plane (v18.0)")
+    p_app.add_argument("--host", default="127.0.0.1", help="Loopback bind host (default 127.0.0.1)")
+    p_app.add_argument("--port", type=int, default=8777, help="Port to bind (0 for ephemeral)")
+    p_app.add_argument("--token", default="", help="Optional explicit Bearer auth token (auto-generated if omitted)")
+    p_app.add_argument("--workspace", default=str(root), help="Workspace directory")
+    p_app.add_argument("--no-block", action="store_true", help="Start, print connection metadata JSON, stop, and exit (for smoke tests)")
+
     return parser, sub
 
 
