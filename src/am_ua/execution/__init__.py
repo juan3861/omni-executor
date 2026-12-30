@@ -133,6 +133,17 @@ from .project_hooks import (
     load_project_hooks,
     run_project_hooks,
 )
+from .os_kernel_sandbox import (
+    KernelSandboxSpec,
+    OSKernelSandbox,
+    build_bwrap_command,
+    build_seatbelt_command,
+    build_seatbelt_profile,
+    build_unshare_command,
+    probe_linux_landlock_abi,
+    probe_windows_kernel_sandbox,
+    run_windows_job_restricted_sandbox,
+)
 
 __all__ = [
     "AdaptiveSkillForge",
@@ -210,4 +221,13 @@ __all__ = [
     "RegressionGatePolicy",
     "RegressionGateResult",
     "compute_pass_at_k",
+    "KernelSandboxSpec",
+    "OSKernelSandbox",
+    "build_bwrap_command",
+    "build_seatbelt_command",
+    "build_seatbelt_profile",
+    "build_unshare_command",
+    "probe_linux_landlock_abi",
+    "probe_windows_kernel_sandbox",
+    "run_windows_job_restricted_sandbox",
 ]

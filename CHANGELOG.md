@@ -3,6 +3,19 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [17.3.0] - 2026-12-30
+
+### Added
+- **Cross-OS Native Kernel Sandbox Without Docker** (`src/am_ua/execution/os_kernel_sandbox.py`):
+  - **Linux:** Native Bubblewrap (`bwrap`) and `unshare` namespace wrappers (`--ro-bind / /`, writable strictly inside the workspace, `--unshare-net` by default, `--die-with-parent`, `--new-session`) + Linux kernel Landlock LSM ABI probe (`probe_linux_landlock_abi`).
+  - **macOS:** Dynamic Apple Seatbelt (`.sb`) deny-default profile synthesizer (`build_seatbelt_profile`) and `/usr/bin/sandbox-exec -p` execution scoping writes to the workspace and pinning outbound network strictly to the local loopback egress proxy when configured.
+  - **Windows (pure Python `ctypes`, zero external binaries):** Win32 Kernel Job Object (`CreateJobObjectW` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, memory limit, active process limit, automatic process-tree termination on timeout/close) paired with `CreateRestrictedToken(..., DISABLE_MAX_PRIVILEGE)` verification.
+  - Integrated into `HermeticSandboxBridge.probe_isolation_backends()`, `resolve_backend(prefer_native_kernel=...)`, and `run_governed_command()` while keeping fail-closed `policy="strict"` 100% intact.
+- **Local Domain-Allowlist HTTP/HTTPS Egress Proxy** (`src/am_ua/security/egress_proxy.py`):
+  - Pure-stdlib loopback (`127.0.0.1:<ephemeral>`) proxy supporting HTTPS `CONNECT` tunneling and plain HTTP forwarding with `<workspace>/.omni/network.json` policy loading (`EgressNetworkPolicy`), wildcard domain allowlists/denylists, strict `SSRFValidator` private/loopback/metadata IP blocking + DNS anti-rebinding, fail-closed `403 Forbidden` responses, structured audit logs, and automatic `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` injection into sandboxed children.
+- **New CLI Subcommand `sandbox`** (`omni sandbox probe|run|preview|proxy-check`, bringing total CLI subcommands to **40**).
+- **Cross-OS Test Suite** (`tests/test_v173_kernel_sandbox_and_egress_proxy.py`), mypy strict gate updated to **147** source files (`win32` + `linux`).
+
 ## [17.2.0] - 2026-12-30
 
 ### Added

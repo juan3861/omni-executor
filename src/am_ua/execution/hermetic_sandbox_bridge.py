@@ -129,10 +129,14 @@ class HermeticSandboxBridge:
 
     def probe_isolation_backends(self) -> Dict[str, Any]:
         """Return live availability of all isolation backends plus recommended backend order."""
+        from am_ua.execution.os_kernel_sandbox import OSKernelSandbox
+
         docker_alive = self.docker_daemon_alive()
         wsl_ready = self.wsl_namespace_ready()
         hermetic_installed = self.is_installed()
         hermetic_ready = self.is_runtime_ready() if hermetic_installed else False
+        native_probe = OSKernelSandbox.probe()
+        native_ready = bool(native_probe.get("native_kernel_available"))
         e2b_ready = self.e2b_configured()
 
         available: List[str] = []
@@ -142,6 +146,8 @@ class HermeticSandboxBridge:
             available.append("wsl_namespace_hermetic")
         if hermetic_ready:
             available.append("hermetic_microvm")
+        if native_ready:
+            available.append("os_kernel_sandbox")
         if e2b_ready:
             available.append("e2b_microvm")
 
@@ -153,6 +159,9 @@ class HermeticSandboxBridge:
             "wsl_namespace_ready": wsl_ready,
             "hermetic_installed": hermetic_installed,
             "hermetic_runtime_ready": hermetic_ready,
+            "native_kernel_ready": native_ready,
+            "native_kernel_backend": str(native_probe.get("backend", "none")),
+            "native_kernel_probe": native_probe,
             "e2b_configured": e2b_ready,
             "vendor_dir": str(self.vendor_dir),
         }
@@ -164,6 +173,8 @@ class HermeticSandboxBridge:
             "runtime_ready": probe["hermetic_runtime_ready"],
             "docker_daemon_alive": probe["docker_daemon_alive"],
             "wsl_namespace_ready": probe["wsl_namespace_ready"],
+            "native_kernel_ready": probe["native_kernel_ready"],
+            "native_kernel_backend": probe["native_kernel_backend"],
             "strict_isolation_available": probe["strict_isolation_available"],
             "recommended_backend": probe["recommended_backend"],
             "vendor_dir": probe["vendor_dir"],
@@ -175,6 +186,7 @@ class HermeticSandboxBridge:
         policy: str = SANDBOX_POLICY_STRICT,
         prefer_docker: bool = True,
         prefer_wsl: bool = True,
+        prefer_native_kernel: bool = False,
         probe_override: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Deterministically choose an execution backend under `policy`, failing closed on `strict`."""
@@ -183,16 +195,20 @@ class HermeticSandboxBridge:
             raise ValueError(f"Invalid sandbox policy {policy!r}; expected one of {VALID_SANDBOX_POLICIES}")
 
         probe = probe_override if probe_override is not None else self.probe_isolation_backends()
+        if prefer_native_kernel and probe.get("native_kernel_ready"):
+            return {"allowed": True, "backend": "os_kernel_sandbox", "isolated": True, "policy": pol, "fallback_used": False}
         if prefer_docker and probe.get("docker_daemon_alive"):
             return {"allowed": True, "backend": "docker_hardened", "isolated": True, "policy": pol, "fallback_used": False}
         if prefer_wsl and probe.get("wsl_namespace_ready"):
             return {"allowed": True, "backend": "wsl_namespace_hermetic", "isolated": True, "policy": pol, "fallback_used": False}
         if probe.get("hermetic_runtime_ready"):
             return {"allowed": True, "backend": "hermetic_microvm", "isolated": True, "policy": pol, "fallback_used": False}
+        if probe.get("native_kernel_ready"):
+            return {"allowed": True, "backend": "os_kernel_sandbox", "isolated": True, "policy": pol, "fallback_used": False}
 
         if pol == SANDBOX_POLICY_STRICT:
             raise SandboxIsolationRequiredError(
-                "Fail-closed sandbox policy='strict': no isolated backend (Docker daemon, WSL2 namespace, or Hermetic MicroVM) "
+                "Fail-closed sandbox policy='strict': no isolated backend (Docker daemon, WSL2 namespace, Hermetic MicroVM, or Native OS Kernel Sandbox) "
                 "is alive on this host; refusing silent fallback to host shell."
             )
         return {
@@ -212,13 +228,20 @@ class HermeticSandboxBridge:
         timeout_s: float = 60.0,
         memory_mb: int = 512,
         docker_image: str = "python:3.11-slim",
+        prefer_native_kernel: bool = False,
+        allow_network: bool = False,
+        network_policy: Optional[Any] = None,
         raise_on_strict_block: bool = False,
         probe_override: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Execute `command` strictly honoring `policy` (`strict` never falls back to host)."""
         ws_p = Path(workspace or Path.cwd()).resolve()
         try:
-            decision = self.resolve_backend(policy=policy, probe_override=probe_override)
+            decision = self.resolve_backend(
+                policy=policy,
+                prefer_native_kernel=prefer_native_kernel,
+                probe_override=probe_override,
+            )
         except SandboxIsolationRequiredError as exc:
             if raise_on_strict_block:
                 raise
@@ -281,6 +304,24 @@ class HermeticSandboxBridge:
                 "isolated": True,
                 "blocked_fail_closed": False,
                 "transient_retries": int(wsl_res.get("transient_retries", 0)),
+            }
+
+        if backend == "os_kernel_sandbox":
+            from am_ua.execution.os_kernel_sandbox import OSKernelSandbox
+
+            k_res = OSKernelSandbox.run(
+                command,
+                workspace=ws_p,
+                allow_network=allow_network,
+                network_policy=network_policy,
+                memory_mb=memory_mb,
+                timeout_s=max(5.0, float(timeout_s)),
+            )
+            return {
+                **k_res,
+                "sandbox": f"os_kernel:{k_res.get('backend', 'none')}",
+                "sandbox_policy": policy,
+                "blocked_fail_closed": False,
             }
 
         if backend == "hermetic_microvm":

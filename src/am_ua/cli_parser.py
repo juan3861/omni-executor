@@ -32,6 +32,7 @@ CLI_SUBACTION_MAP: Dict[str, List[str]] = {
     "spec": ["init", "list", "show", "done"],
     "agents": ["list", "show"],
     "session": ["list", "show", "fork"],
+    "sandbox": ["probe", "run", "preview", "proxy-check"],
 }
 
 
@@ -400,6 +401,17 @@ def build_cli_parser(root: Path) -> Tuple[argparse.ArgumentParser, Any]:
     p_sess.add_argument("--limit", type=int, default=20, help="Max sessions (for list)")
     p_sess.add_argument("--workspace", default=str(root), help="Workspace directory")
     p_sess.add_argument("--db", default="", help="Optional custom sessions.db path")
+
+    p_sb = sub.add_parser("sandbox", help="Cross-OS native kernel sandbox (bwrap/Landlock, Seatbelt, Win32 Job+Token) & domain egress proxy (v17.3)")
+    p_sb.add_argument("action", choices=["probe", "run", "preview", "proxy-check"], help="Sandbox action")
+    p_sb.add_argument("target", nargs="?", default="", help="Command (for run) or host[:port] (for proxy-check)")
+    p_sb.add_argument("--workspace", default=str(root), help="Workspace directory")
+    p_sb.add_argument("--platform", default="auto", choices=["auto", "linux", "macos", "win32"], help="Target platform (for preview)")
+    p_sb.add_argument("--allow-network", action="store_true", help="Permit unrestricted outbound network inside sandbox")
+    p_sb.add_argument("--allow-domain", action="append", default=[], help="Allowlisted egress domain via local loopback proxy (repeatable)")
+    p_sb.add_argument("--block-domain", action="append", default=[], help="Explicitly blocked egress domain (repeatable)")
+    p_sb.add_argument("--memory-mb", type=int, default=512, help="Memory cap in MB (default 512)")
+    p_sb.add_argument("--timeout", type=float, default=60.0, help="Execution timeout in seconds")
 
     return parser, sub
 

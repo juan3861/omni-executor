@@ -1,6 +1,7 @@
 """Windows DPAPI Secret Protection, Anti-Replay Envelopes & Runtime Taint/SSRF/Mount Guard."""
 
 from .blind_vault import BlindSecretVault, BlindVaultMetadata
+from .egress_proxy import EgressNetworkPolicy, LocalDomainEgressProxy
 from .dpapi_envelope import (
     AuthenticatedEnvelopeManager,
     EnvelopeTamperedError,
@@ -36,6 +37,8 @@ __all__ = [
     "AuthenticatedEnvelopeManager",
     "BlindSecretVault",
     "BlindVaultMetadata",
+    "EgressNetworkPolicy",
+    "LocalDomainEgressProxy",
     "DEFAULT_SECRET_REDACTOR",
     "DEFAULT_SECRET_RULES",
     "EnvelopeTamperedError",

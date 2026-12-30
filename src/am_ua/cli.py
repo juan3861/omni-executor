@@ -146,6 +146,77 @@ def main(argv: list[str] | None = None) -> int:
                 emit_cli_result({"ok": False, "error": str(exc)}, compact_ndjson=True if ndjson_mode else None)
                 return 1
 
+    if args.cmd == "sandbox":
+        from am_ua.execution.hermetic_sandbox_bridge import HermeticSandboxBridge
+        from am_ua.execution.os_kernel_sandbox import (
+            KernelSandboxSpec,
+            OSKernelSandbox,
+            build_bwrap_command,
+            build_seatbelt_profile,
+        )
+        from am_ua.security.egress_proxy import EgressNetworkPolicy
+
+        ws_sb = Path(args.workspace).resolve()
+        if args.action == "probe":
+            sb_probe = HermeticSandboxBridge().probe_isolation_backends()
+            emit_cli_result({"ok": True, "sandbox": sb_probe}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "preview":
+            plat_prev = sys.platform if args.platform == "auto" else args.platform
+            sb_spec = KernelSandboxSpec(
+                workspace=ws_sb,
+                allow_network=bool(args.allow_network),
+                memory_mb=int(args.memory_mb),
+                timeout_s=float(args.timeout),
+            )
+            sample_cmd = args.target or "echo sandbox-ok"
+            out_prev: Dict[str, Any] = {
+                "ok": True,
+                "platform": plat_prev,
+                "linux_bwrap_argv": build_bwrap_command(sb_spec, sample_cmd),
+                "macos_seatbelt_profile": build_seatbelt_profile(sb_spec),
+            }
+            emit_cli_result(out_prev, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "proxy-check":
+            epol = (
+                EgressNetworkPolicy(
+                    allowed_domains=tuple(args.allow_domain or ()),
+                    blocked_domains=tuple(args.block_domain or ()),
+                    resolve_dns_ssrf=False,
+                )
+                if (args.allow_domain or args.block_domain)
+                else (EgressNetworkPolicy.load_from_workspace(ws_sb) or EgressNetworkPolicy(resolve_dns_ssrf=False))
+            )
+            raw_t = (args.target or "").strip()
+            t_host, t_port = (raw_t.rsplit(":", 1)[0], int(raw_t.rsplit(":", 1)[1])) if ":" in raw_t and raw_t.rsplit(":", 1)[1].isdigit() else (raw_t, 443)
+            ok_eg, why_eg = epol.evaluate(t_host, t_port, resolve_dns=False)
+            emit_cli_result(
+                {"ok": True, "host": t_host, "port": t_port, "allowed": ok_eg, "reason": why_eg, "policy": epol.to_dict()},
+                compact_ndjson=True if ndjson_mode else None,
+            )
+            return 0
+        if args.action == "run":
+            if not (args.target or "").strip():
+                emit_cli_result({"ok": False, "error": "Command target required for `sandbox run`"}, compact_ndjson=True if ndjson_mode else None)
+                return 1
+            run_pol: EgressNetworkPolicy | None = None
+            if args.allow_domain or args.block_domain:
+                run_pol = EgressNetworkPolicy(
+                    allowed_domains=tuple(args.allow_domain or ()),
+                    blocked_domains=tuple(args.block_domain or ()),
+                )
+            sb_res = OSKernelSandbox.run(
+                args.target,
+                workspace=ws_sb,
+                allow_network=bool(args.allow_network),
+                network_policy=run_pol,
+                memory_mb=int(args.memory_mb),
+                timeout_s=float(args.timeout),
+            )
+            emit_cli_result(sb_res, compact_ndjson=True if ndjson_mode else None)
+            return 0 if sb_res.get("ok") else 1
+
     if args.cmd == "telemetry":
         from am_ua.execution.otel_tracing import OmniTracer, summarize_trace_dir
 
