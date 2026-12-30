@@ -435,6 +435,11 @@ class AgentLoop:
         event_subscribers: Optional[Sequence[Callable[[Dict[str, Any]], None]]] = None,
         steering: Optional[Any] = None,
         on_shell_output: Optional[Callable[[str], None]] = None,
+        declarative_agent: Optional[str] = None,
+        initial_messages: Optional[Sequence[Dict[str, Any]]] = None,
+        session_store: Optional[Any] = None,
+        session_id: Optional[str] = None,
+        enable_project_instructions: bool = True,
     ) -> AgentRunResult:
         from am_ua.cognition.stage_router import ComplexityQueryAnalyzer, StageSkillHandbook
         from am_ua.execution.agent_events import AgentRuntimeEventBus, ExecutionBudgetWatchdog
@@ -669,10 +674,25 @@ class AgentLoop:
         native_tools_active = bool(use_native_tools and _llm_supports_native_tools(self.llm))
 
         # SPARC vs ReAct base prompt selection, tool-surface pruning & Persona contract injection
+        from am_ua.execution.declarative_agents import DeclarativeAgentRegistry
+        from am_ua.execution.project_instructions import ProjectInstructionLoader
+
+        decl_registry = DeclarativeAgentRegistry(ws.ws)
+        decl_spec = decl_registry.get(declarative_agent) if declarative_agent else None
+        if decl_spec is not None and decl_spec.max_turns is not None:
+            max_turns = min(max_turns, int(decl_spec.max_turns))
+
         role = self.auto_select_role(objective, role)
         base_prompt = SPARC_SYSTEM_PROMPT if (workflow or "").lower() == "sparc" else SYSTEM_PROMPT
         base_prompt = self._compose_system_prompt(base_prompt, objective, role=role, native_tools=native_tools_active)
         system_prompt = self.persona_mgr.inject_persona(base_prompt, role)
+        if decl_spec is not None:
+            if decl_spec.system_prompt:
+                system_prompt += f"\n\n[DECLARATIVE AGENT PROFILE: {decl_spec.name}]\n{decl_spec.system_prompt}"
+            agent_mem = decl_registry.load_agent_memory(decl_spec)
+            if agent_mem:
+                system_prompt += f"\n\n[AGENT PERSISTENT MEMORY ({decl_spec.name})]\n{agent_mem}"
+            bus.emit(AGUIEventType.CUSTOM, name="DECLARATIVE_AGENT_LOADED", agent=decl_spec.name, allowed_globs=list(decl_spec.allowed_globs))
         event_stream_buf.append({
             "kind": "system",
             "event": "kv_cache_static_prefix",
@@ -687,6 +707,13 @@ class AgentLoop:
                 execution_mode=execution_mode,
                 mcp_schemas=mcp_schemas,
             )
+            if decl_spec is not None and native_tools:
+                allowed_names = set(
+                    decl_spec.filter_tools([str((s.get("function") or {}).get("name") or "") for s in native_tools])
+                )
+                native_tools = [
+                    s for s in native_tools if str((s.get("function") or {}).get("name") or "") in allowed_names
+                ]
             if mcp_routing:
                 bus.emit(
                     AGUIEventType.CUSTOM,
@@ -695,8 +722,13 @@ class AgentLoop:
                     tools=sorted(mcp_routing.keys()),
                 )
 
-        # ReasoningBank trajectory grounding + TriadMemoryProvider semantic/hybrid prefetch
+        # ReasoningBank trajectory grounding + TriadMemoryProvider semantic/hybrid prefetch + Project Instructions
         task = ""
+        if enable_project_instructions:
+            instr_block, instr_meta = ProjectInstructionLoader().format_turn0_block(ws.ws)
+            if instr_block:
+                task += instr_block
+                bus.emit(AGUIEventType.CUSTOM, name="PROJECT_INSTRUCTIONS_LOADED", sources=instr_meta)
         if self.reasoning_bank:
             exemplar = self.reasoning_bank.format_trajectory_exemplar(objective)
             if exemplar:
@@ -774,7 +806,13 @@ class AgentLoop:
                 pass
         task += f"OBJECTIVE:\n{objective}\n\nWORKSPACE: {ws.ws}\n"
         task += f"ACCEPTANCE COMMAND (must exit 0): {verify_cmd}\n" if verify_cmd else "No acceptance command was provided; verify your work yourself.\n"
-        messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}, {"role": "user", "content": task}]
+        if initial_messages:
+            messages: List[Dict[str, Any]] = [dict(m) for m in initial_messages]
+            if not messages or messages[0].get("role") != "system":
+                messages.insert(0, {"role": "system", "content": system_prompt})
+            messages.append({"role": "user", "content": f"[SESSION_RESUMED]\n{task}"})
+        else:
+            messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": task}]
 
         from am_ua.execution.openhands_organs import OpenHandsStuckDetector
         from am_ua.execution.token_latency_savers import SimHashSemanticCache, grammar_json_repair, prompt_token_pruner
@@ -862,7 +900,23 @@ class AgentLoop:
                     messages.append({"role": "user", "content": f"[OPERATOR_STEERING_DIRECTIVE]\n{joined}"})
                     bus.emit(AGUIEventType.CUSTOM, name="OPERATOR_STEERING_APPLIED", count=len(steered_msgs), turn=turn)
                     struct_logger.log("INFO", "mission.steered", turn=turn, count=len(steered_msgs))
-            messages = self._safe_compact_messages(messages)
+            if len(messages) > 10 and hasattr(self.hook_engine, "run_lifecycle_hooks"):
+                pre_cmp = self.hook_engine.run_lifecycle_hooks(
+                    "PreCompact",
+                    workspace=ws.ws,
+                    payload={"turn": turn, "message_count": len(messages)},
+                )
+                if not pre_cmp.allowed:
+                    bus.emit(
+                        AGUIEventType.CUSTOM,
+                        name="PRE_COMPACT_BLOCKED",
+                        turn=turn,
+                        reason=pre_cmp.reason,
+                    )
+                else:
+                    messages = self._safe_compact_messages(messages)
+            else:
+                messages = self._safe_compact_messages(messages)
             rt_events.emit("turn-started", snapshot=watchdog.snapshot(), iteration=turn)
             has_edits_so_far = any(
                 bool(e.get("ok")) and e.get("tool") in ("write_file", "replace_in_file", "apply_patch") for e in tool_log
@@ -1518,8 +1572,19 @@ class AgentLoop:
                                             "approval_card": card_dict,
                                         }
                             pre_dec = self.hook_engine.run_pre(tool, call_args, ws.ws)
+                            glob_blocked_err: Optional[str] = None
+                            if decl_spec is not None and tool in ("write_file", "replace_in_file") and call_args.get("path"):
+                                try:
+                                    rel_edit = Path(str(call_args["path"])).resolve().relative_to(ws.ws).as_posix()
+                                except ValueError:
+                                    rel_edit = str(call_args["path"])
+                                g_ok, g_reason = decl_spec.is_write_path_allowed(rel_edit)
+                                if not g_ok:
+                                    glob_blocked_err = g_reason
                             if auth_blocked_payload is not None:
                                 ok, obs = False, auth_blocked_payload
+                            elif glob_blocked_err is not None:
+                                ok, obs = False, {"error": glob_blocked_err, "blocked_by_agent_glob_fence": True}
                             elif not pre_dec.allowed:
                                 ok, obs = False, {"error": pre_dec.reason, "blocked_by_hook": True}
                             elif (
@@ -1939,6 +2004,35 @@ class AgentLoop:
                     self.memory_provider.sync_turn(objective, f"[{status}] {summary[:400]}", session_id=mission_id)
             except Exception:
                 pass
+        if session_store is not None and hasattr(session_store, "save_session"):
+            try:
+                session_store.save_session(
+                    session_id=session_id or mission_id,
+                    objective=objective,
+                    workspace=str(ws.ws),
+                    role=active_role,
+                    workflow=workflow,
+                    status=status,
+                    turns=turn,
+                    messages=messages,
+                    metadata={"stop_reason": stop_reason, "changed_files": changed, "declarative_agent": declarative_agent},
+                )
+            except Exception:
+                pass
+        if decl_spec is not None and decl_spec.memory in ("project", "user") and (status.startswith("VERIFIED") or status == "COMPLETED_UNVERIFIED"):
+            try:
+                decl_registry.append_agent_memory(decl_spec, f"[{mission_id}] {objective[:120]} -> {status} (files={changed[:5]})")
+            except Exception:
+                pass
+        try:
+            self.hook_engine.run_lifecycle_hooks(
+                "Stop",
+                ws.ws,
+                {"mission_id": mission_id, "status": status, "turns": turn, "changed_files": changed},
+                matcher_target=status,
+            )
+        except Exception:
+            pass
         if created_local_bus:
             bus.close()
         ws.close()

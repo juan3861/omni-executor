@@ -29,6 +29,9 @@ CLI_SUBACTION_MAP: Dict[str, List[str]] = {
     "telemetry": ["status", "export"],
     "infinite": ["create", "list", "record", "bet", "cycle", "serve", "wake", "report", "pause", "resume"],
     "eval": ["list", "run", "report", "compare", "gate", "leaderboard", "export"],
+    "spec": ["init", "list", "show", "done"],
+    "agents": ["list", "show"],
+    "session": ["list", "show", "fork"],
 }
 
 
@@ -100,6 +103,11 @@ def build_cli_parser(root: Path) -> Tuple[argparse.ArgumentParser, Any]:
     p_mission.add_argument("--repomap-dir", default=None)
     p_mission.add_argument("--ingest-doc", default=None)
     p_mission.add_argument("--force-dag", action="store_true")
+    p_mission.add_argument("--agent", default=None, help="Declarative agent profile name from .omni/agents/*.md")
+    p_mission.add_argument("--spec", default=None, help="Spec slug from .omni/specs/<slug> for Spec-Driven execution")
+    p_mission.add_argument("--resume", default=None, help="Resume an existing conversation session_id from .omni/sessions.db")
+    p_mission.add_argument("--fork", default=None, help="Fork a prior conversation session_id into a new session")
+    p_mission.add_argument("--worktree", default=None, help="Run mission inside an isolated git worktree lane")
 
     p_pipe = sub.add_parser("pipeline", help="LEGACY deterministic tool pipeline (no LLM; diagnostics only)")
     p_pipe.add_argument("objective", help="Mission objective statement")
@@ -370,6 +378,28 @@ def build_cli_parser(root: Path) -> Tuple[argparse.ArgumentParser, Any]:
     p_eval.add_argument("--db", default="", help="Optional SQLite-WAL eval store path (default: <workspace>/.omni/eval_harness.db)")
     p_eval.add_argument("--workspace", default=str(root), help="Workspace root directory")
     p_eval.add_argument("--keep-workspaces", action="store_true", help="Retain temporary per-task workspaces after run")
+
+    p_spec = sub.add_parser("spec", help="Kiro-style Spec-Driven Development (.omni/specs/<slug>/{requirements,design,tasks}.md) (v17.2)")
+    p_spec.add_argument("action", choices=["init", "list", "show", "done"], help="Spec action")
+    p_spec.add_argument("slug", nargs="?", default="", help="Spec slug")
+    p_spec.add_argument("--title", default="", help="Spec title (for init)")
+    p_spec.add_argument("--objective", default="", help="Objective statement (for init)")
+    p_spec.add_argument("--task-id", default="", help="Task ID like T01 (for done)")
+    p_spec.add_argument("--workspace", default=str(root), help="Workspace directory")
+    p_spec.add_argument("--overwrite", action="store_true", help="Overwrite existing spec (for init)")
+
+    p_agents = sub.add_parser("agents", help="Discover declarative Markdown subagents (.omni/agents/*.md & .claude/agents/*.md) (v17.2)")
+    p_agents.add_argument("action", choices=["list", "show"], help="Agents action")
+    p_agents.add_argument("name", nargs="?", default="", help="Declarative agent name (for show)")
+    p_agents.add_argument("--workspace", default=str(root), help="Workspace directory")
+
+    p_sess = sub.add_parser("session", help="Inspect or fork persistent SQLite-WAL agent conversation sessions (v17.2)")
+    p_sess.add_argument("action", choices=["list", "show", "fork"], help="Session action")
+    p_sess.add_argument("session_id", nargs="?", default="", help="Target session_id (for show/fork)")
+    p_sess.add_argument("--new-id", default=None, help="Explicit new session_id (for fork)")
+    p_sess.add_argument("--limit", type=int, default=20, help="Max sessions (for list)")
+    p_sess.add_argument("--workspace", default=str(root), help="Workspace directory")
+    p_sess.add_argument("--db", default="", help="Optional custom sessions.db path")
 
     return parser, sub
 

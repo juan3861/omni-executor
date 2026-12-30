@@ -3,6 +3,19 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [17.2.0] - 2026-12-30
+
+### Added
+- **Universal Repository Instructions & Spec-Driven Development** (`src/am_ua/execution/project_instructions.py`): `ProjectInstructionLoader` auto-loads `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.omni/instructions.md` and `.omni/steering/*.md` (walk-up to the git root, prompt-injection line scrubbing, SHA-256 provenance, bounded Turn-0 budget). `SpecDrivenWorkflow` adds EARS-style `.omni/specs/<slug>/{requirements,design,tasks}.md` (`omni spec init|list|show|done`).
+- **Declarative Markdown Subagents** (`src/am_ua/execution/declarative_agents.py`): `.omni/agents/*.md` and `.claude/agents/*.md` with `tools`, `disallowed_tools`, `allowed_globs` write fence, `isolation`, `max_turns` and persistent `.omni/agent-memory/<name>/MEMORY.md` (`omni agents list|show`, `--agent` on `mission`).
+- **Persistent Resumable Sessions** (`src/am_ua/runtime/session_store.py`): SQLite-WAL conversation store with `--resume`, `--fork`, `omni session list|show|fork`.
+- **Declarative Project Lifecycle Hooks** (`src/am_ua/execution/project_hooks.py`): `.omni/hooks.json` for `PreToolUse`, `PostToolUse`, `PreCompact`, `WorktreeCreate` and `Stop`; exit code `2` deterministically blocks.
+- **Fast cross-provider failover** in `LLMClient`: a `429` with `Retry-After > 15s` switches provider immediately instead of sleeping or burning fallback models of the throttled provider.
+- **Medium-Scale Benchmark Pack** (`benchmarks/medium_repo_pack_v172.jsonl`, `22 -> 28` portable eval tasks): 6 repositories of 26-28 files each (Turn-0 compact preload is OFF by design).
+  - Strict WSL2 (`CLONE_NEWNET` + `CLONE_NEWPID`) qualification: Oracle **6 / 6 (`100.0%`, `0` anti-tamper)**, Anti-Vacuity **0 / 6 (`6 NO_PATCH`)**.
+  - Blind live Groq agent (single run, free tier): **6 / 6 resolved (`100.0% pass@1` @ `$0.00`, `avg_turns=16.5`, `p50=124.5s`, `p95=155.5s`, `99` LLM calls, `782,741` tokens, `0` anti-tamper, `0` infra errors)**. Single run; no paired baseline, so no lift is claimed.
+- Raised Linux CI coverage gate (`75% -> 76%`), mypy gate now covers 145 files, new suite `tests/test_v172_phase1_sota_gears_and_medium_pack.py`.
+
 ## [17.1.0] - 2026-12-30
 
 ### Added

@@ -1053,6 +1053,10 @@ class AetherMindUniversalAgent:
         best_of_n: int = 1,
         adaptive_best_of_n: int = 1,
         output_schema: Optional[Dict[str, Any]] = None,
+        declarative_agent: Optional[str] = None,
+        initial_messages: Optional[List[Dict[str, Any]]] = None,
+        session_store: Optional[Any] = None,
+        session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """REAL agent mission: LLM plans and acts via tools; VERIFIED only if `verify_cmd` exits 0."""
         mc = MissionContract(
@@ -1129,6 +1133,8 @@ class AetherMindUniversalAgent:
                     objective, workspace, verify_cmd=verify_cmd, mission_id=mc.mission_id,
                     max_turns=max_turns, actor_provider=actor_provider, role=role, workflow=workflow,
                     wheel_timeout_s=wheel_timeout_s, event_bus=event_bus, output_schema=output_schema,
+                    declarative_agent=declarative_agent, initial_messages=initial_messages,
+                    session_store=session_store, session_id=session_id,
                 )
                 sp["tokens_used"] = res.tokens["prompt"] + res.tokens["completion"]
                 sp["attributes"]["status"] = res.status

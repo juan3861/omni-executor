@@ -103,10 +103,11 @@ jobs:
               check=True
           )
 
-          # 4. External 6-task JSONL pack & Hard 6-task multi-file pack self-qualification (Oracle 100% & Anti-Vacuity 0%)
+          # 4. External 6-task JSONL, Hard 6-task multi-file & Medium 6-task (26-28 files) packs self-qualification (Oracle 100% & Anti-Vacuity 0%)
           for pack_label, pack_path in (
               ("ext6", "benchmarks/external_eval_pack_v168.jsonl"),
               ("hard6", "benchmarks/hard_multifile_pack_v170.jsonl"),
+              ("med6", "benchmarks/medium_repo_pack_v172.jsonl"),
           ):
               p_ext_o = subprocess.run(
                   [sys.executable, "-m", "am_ua.cli", "--ndjson", "eval", "run",

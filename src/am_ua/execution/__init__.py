@@ -115,6 +115,24 @@ from .continuous_eval import (
     RegressionGateResult,
     compute_pass_at_k,
 )
+from .project_instructions import (
+    INSTRUCTION_FILENAMES,
+    LoadedInstructionSource,
+    ProjectInstructionLoader,
+    SpecDrivenWorkflow,
+    sanitize_instruction_text,
+)
+from .declarative_agents import (
+    DeclarativeAgentRegistry,
+    DeclarativeAgentSpec,
+    parse_agent_markdown,
+)
+from .project_hooks import (
+    ProjectHookRule,
+    SUPPORTED_HOOK_EVENTS,
+    load_project_hooks,
+    run_project_hooks,
+)
 
 __all__ = [
     "AdaptiveSkillForge",

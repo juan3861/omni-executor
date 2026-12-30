@@ -532,10 +532,11 @@ def post_output_secret_redactor(
 class DeterministicHookEngine:
     """Registry and runner for deterministic PreToolUse, PostToolUse, and OutputGuardrails."""
 
-    def __init__(self, *, enable_defaults: bool = True) -> None:
+    def __init__(self, *, enable_defaults: bool = True, enable_project_hooks: bool = True) -> None:
         self._pre_hooks: List[Tuple[str, PreHookFn]] = []
         self._post_hooks: List[Tuple[str, PostHookFn]] = []
         self._output_guardrails: List[Tuple[str, OutputGuardrailFn]] = []
+        self.enable_project_hooks = bool(enable_project_hooks)
         if enable_defaults:
             self.register_pre("pre_write_secret_guard", pre_write_secret_guard)
             self.register_pre("pre_write_test_tamper_guard", pre_write_test_tamper_guard)
@@ -648,6 +649,25 @@ class DeterministicHookEngine:
             redacted_obs=current if redacted_any else None,
         )
 
+    def run_lifecycle_hooks(
+        self,
+        event: str,
+        workspace: Path,
+        payload: Dict[str, Any],
+        *,
+        matcher_target: str = "",
+    ) -> HookDecision:
+        """Execute declarative `.omni/hooks.json` lifecycle rules (`PreCompact`, `WorktreeCreate`, `Stop`, etc.)."""
+        if not self.enable_project_hooks:
+            return HookDecision(allowed=True)
+        from am_ua.execution.project_hooks import run_project_hooks
+
+        allowed, reason, records = run_project_hooks(
+            event, workspace, payload, matcher_target=matcher_target
+        )
+        notes = {"project_hooks": records} if records else {}
+        return HookDecision(allowed=allowed, reason=reason, annotations=notes)
+
     def run_pre(self, tool: str, args: Dict[str, Any], workspace: Path) -> HookDecision:
         merged_notes: Dict[str, Any] = {}
         for name, fn in self._pre_hooks:
@@ -656,6 +676,17 @@ class DeterministicHookEngine:
                 merged_notes[name] = dec.annotations
             if not dec.allowed:
                 return HookDecision(allowed=False, reason=dec.reason or f"Blocked by hook '{name}'", annotations=merged_notes)
+        if self.enable_project_hooks:
+            proj_dec = self.run_lifecycle_hooks(
+                "PreToolUse",
+                workspace,
+                {"tool": tool, "args": args},
+                matcher_target=tool,
+            )
+            if proj_dec.annotations:
+                merged_notes.update(proj_dec.annotations)
+            if not proj_dec.allowed:
+                return HookDecision(allowed=False, reason=proj_dec.reason, annotations=merged_notes)
         return HookDecision(allowed=True, annotations=merged_notes)
 
     def run_post(self, tool: str, args: Dict[str, Any], obs: Dict[str, Any], workspace: Path) -> Dict[str, Any]:
@@ -667,6 +698,18 @@ class DeterministicHookEngine:
                     annotations[name] = res
             except Exception as exc:
                 annotations[name] = {"hook_error": str(exc)[:200]}
+        if self.enable_project_hooks:
+            try:
+                proj_dec = self.run_lifecycle_hooks(
+                    "PostToolUse",
+                    workspace,
+                    {"tool": tool, "args": args, "obs": obs},
+                    matcher_target=tool,
+                )
+                if proj_dec.annotations:
+                    annotations.update(proj_dec.annotations)
+            except Exception as exc:
+                annotations["project_hooks_error"] = str(exc)[:200]
         return annotations
 
 

@@ -77,6 +77,75 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.flush()
         return 0
 
+    if args.cmd == "spec":
+        from am_ua.execution.project_instructions import SpecDrivenWorkflow
+
+        ws_sp = Path(args.workspace).resolve()
+        if args.action == "list":
+            spec_list = SpecDrivenWorkflow.list_specs(ws_sp)
+            emit_cli_result({"ok": True, "count": len(spec_list), "specs": spec_list}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "init":
+            slug = args.slug or "feature"
+            res = SpecDrivenWorkflow.init_spec(
+                ws_sp,
+                slug,
+                title=fix_mangled_string(args.title or slug),
+                objective=fix_mangled_string(args.objective or args.title or slug),
+                overwrite=bool(args.overwrite),
+            )
+            emit_cli_result(res, compact_ndjson=True if ndjson_mode else None)
+            return 0 if res.get("ok") else 1
+        if args.action == "show":
+            res = SpecDrivenWorkflow.load_spec(ws_sp, args.slug)
+            emit_cli_result(res, compact_ndjson=True if ndjson_mode else None)
+            return 0 if res.get("ok") else 1
+        if args.action == "done":
+            res = SpecDrivenWorkflow.mark_task(ws_sp, args.slug, args.task_id or "T01", done=True)
+            emit_cli_result(res, compact_ndjson=True if ndjson_mode else None)
+            return 0 if res.get("ok") else 1
+
+    if args.cmd == "agents":
+        from am_ua.execution.declarative_agents import DeclarativeAgentRegistry
+
+        agent_reg = DeclarativeAgentRegistry(Path(args.workspace).resolve())
+        if args.action == "list":
+            agent_items = agent_reg.list_agents()
+            emit_cli_result({"ok": True, "count": len(agent_items), "agents": agent_items}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        agent_spec = agent_reg.get(args.name)
+        if agent_spec is None:
+            emit_cli_result({"ok": False, "error": f"Declarative agent '{args.name}' not found"}, compact_ndjson=True if ndjson_mode else None)
+            return 1
+        emit_cli_result({"ok": True, "agent": agent_spec.to_dict()}, compact_ndjson=True if ndjson_mode else None)
+        return 0
+
+    if args.cmd == "session":
+        from am_ua.runtime.session_store import SessionConversationStore
+
+        ws_se = Path(args.workspace).resolve()
+        s_db = Path(args.db).resolve() if args.db else (ws_se / ".omni" / "sessions.db")
+        sess_conv_store = SessionConversationStore(s_db)
+        if args.action == "list":
+            sess_items = sess_conv_store.list_sessions(limit=args.limit)
+            emit_cli_result({"ok": True, "db": str(s_db), "count": len(sess_items), "sessions": sess_items}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "show":
+            sess_rec = sess_conv_store.load_session(args.session_id)
+            if sess_rec is None:
+                emit_cli_result({"ok": False, "error": f"Session '{args.session_id}' not found"}, compact_ndjson=True if ndjson_mode else None)
+                return 1
+            emit_cli_result({"ok": True, "session": sess_rec}, compact_ndjson=True if ndjson_mode else None)
+            return 0
+        if args.action == "fork":
+            try:
+                forked = sess_conv_store.fork_session(args.session_id, new_session_id=args.new_id)
+                emit_cli_result(forked, compact_ndjson=True if ndjson_mode else None)
+                return 0
+            except KeyError as exc:
+                emit_cli_result({"ok": False, "error": str(exc)}, compact_ndjson=True if ndjson_mode else None)
+                return 1
+
     if args.cmd == "telemetry":
         from am_ua.execution.otel_tracing import OmniTracer, summarize_trace_dir
 
@@ -1009,6 +1078,44 @@ def main(argv: list[str] | None = None) -> int:
             return _execute_pipeline(args)
         obj = fix_mangled_string(args.objective)
         ws = Path(args.workspace or Path.cwd()).resolve()
+        if getattr(args, "spec", None):
+            from am_ua.execution.project_instructions import SpecDrivenWorkflow
+
+            obj = SpecDrivenWorkflow.build_execution_prompt(ws, str(args.spec)) + "\n\n" + obj
+
+        from am_ua.runtime.session_store import SessionConversationStore
+
+        sess_store = SessionConversationStore(ws / ".omni" / "sessions.db")
+        init_msgs: list[Dict[str, Any]] | None = None
+        target_sid: str | None = args.mission_id
+        if getattr(args, "resume", None):
+            prev = sess_store.load_session(str(args.resume))
+            if prev is None:
+                print(json.dumps({"status": "ERROR", "error": f"Session '{args.resume}' not found"}, ensure_ascii=False))
+                return 1
+            init_msgs = list(prev["messages"])
+            target_sid = str(args.resume)
+        elif getattr(args, "fork", None):
+            forked_s = sess_store.fork_session(str(args.fork), new_session_id=args.mission_id)
+            loaded_f = sess_store.load_session(forked_s["forked_session_id"])
+            init_msgs = list(loaded_f["messages"]) if loaded_f else None
+            target_sid = forked_s["forked_session_id"]
+
+        wt_handle = None
+        exec_ws = ws
+        if getattr(args, "worktree", None):
+            from am_ua.execution.project_hooks import run_project_hooks
+
+            wt_handle = agent.worktree_manager.create_lane_worktree(
+                ws, mission_id=target_sid or "cli-wt", lane_id=str(args.worktree)
+            )
+            exec_ws = wt_handle.worktree_path
+            run_project_hooks(
+                "WorktreeCreate",
+                ws,
+                {"worktree_path": str(exec_ws), "branch": wt_handle.branch_name},
+                matcher_target=str(args.worktree),
+            )
 
         def progress(ev: dict) -> None:
             print(f"[turn {ev.get('turn')}] {ev.get('provider')} -> {ev.get('tool')}: {ev.get('thought', '')}", file=sys.stderr, flush=True)
@@ -1024,7 +1131,7 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             out = agent.run_agent_mission(
-                obj, ws, verify_cmd=args.verify, mission_id=args.mission_id,
+                obj, exec_ws, verify_cmd=args.verify, mission_id=target_sid,
                 max_turns=args.max_turns, actor_provider=args.provider, on_event=progress,
                 role=getattr(args, "role", "general_engineer"),
                 workflow=getattr(args, "workflow", "react"),
@@ -1032,10 +1139,19 @@ def main(argv: list[str] | None = None) -> int:
                 agui_port=getattr(args, "agui_port", None),
                 best_of_n=getattr(args, "best_of_n", 1),
                 output_schema=parsed_schema,
+                declarative_agent=getattr(args, "agent", None),
+                initial_messages=init_msgs,
+                session_store=sess_store,
+                session_id=target_sid,
             )
         except PermissionError as exc:
             print(json.dumps({"status": "BLOCKED", "error": str(exc)}, ensure_ascii=False))
             return 2
+        finally:
+            if wt_handle is not None:
+                out_diff = agent.worktree_manager.collect_diff(wt_handle)
+                if not out_diff.strip():
+                    agent.worktree_manager.release_worktree(wt_handle)
         if not args.full_json:
             out = {k: v for k, v in out.items() if k not in ("diff", "tool_calls")}
         print(json.dumps(out, indent=2, ensure_ascii=False, default=str))

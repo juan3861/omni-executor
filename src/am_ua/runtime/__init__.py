@@ -79,6 +79,7 @@ from .infinite_agent import (
     SupervisorOptimizerLoop,
     build_llm_strategist,
 )
+from .session_store import SessionConversationStore
 
 __all__ = [
     "AdaptiveTaskPoller",

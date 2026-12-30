@@ -70,6 +70,7 @@ class LLMClient:
         timeout_s: float = 90.0,
         breaker_threshold: int = 3,
         breaker_cooldown_s: float = 25.0,
+        fast_failover_retry_after_s: float = 15.0,
     ) -> None:
         chain = list(providers) if providers is not None else build_provider_chain()
         if model_map:
@@ -92,6 +93,7 @@ class LLMClient:
         self.timeout_s = timeout_s
         self.breaker_threshold = breaker_threshold
         self.breaker_cooldown_s = float(breaker_cooldown_s)
+        self.fast_failover_retry_after_s = max(1.0, float(fast_failover_retry_after_s))
         self._failures: Dict[str, int] = {}
         self._cooldown_until: Dict[str, float] = {}
         self._dead: set[str] = set()
@@ -388,6 +390,11 @@ class LLMClient:
                                 provider_exhausted = True
                             else:
                                 retry_hint = self._parse_retry_after_s(exc)
+                                long_throttle = (
+                                    exc.code == 429
+                                    and retry_hint is not None
+                                    and retry_hint > self.fast_failover_retry_after_s
+                                )
                                 with self._lock:
                                     fails = self._failures.get(spec.name, 0) + 1
                                     self._failures[spec.name] = fails
@@ -395,6 +402,10 @@ class LLMClient:
                                         cooldown = max(float(retry_hint or 0.0), self.breaker_cooldown_s if fails >= self.breaker_threshold else 0.0)
                                         if cooldown > 0:
                                             self._cooldown_until[spec.name] = time.monotonic() + cooldown
+                                if long_throttle:
+                                    attempts[-1]["fast_failover"] = True
+                                    attempts[-1]["retry_after_s"] = retry_hint
+                                    provider_exhausted = True
                             model_aborted = True
                             break
                         except (

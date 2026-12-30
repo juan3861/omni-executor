@@ -7,7 +7,7 @@
 [![Benchmark](https://img.shields.io/badge/AM--Bench%20code-13%2F15%20%2B%202%2F2%20re--run-2ea44f?style=flat-square)](#benchmarks-and-honest-caveats)
 [![Deterministic Rails](https://img.shields.io/badge/deterministic%20rails-220%20zero--token-0969da?style=flat-square)](#complete-cli-reference-all-36-subcommands)
 [![Static analysis](https://img.shields.io/badge/built--in%20SAST-grade%20A-0969da?style=flat-square)](SECURITY.md)
-[![Version](https://img.shields.io/badge/release-v17.1.0-0969da?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/release-v17.2.0-0969da?style=flat-square)](CHANGELOG.md)
 [![Protocols](https://img.shields.io/badge/protocols-MCP%20%7C%20A2A%20v0.3%20%7C%20AG--UI-8250df?style=flat-square)](#protocol-integrations)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square)](LICENSE)
@@ -648,6 +648,7 @@ The repository bundles a sealed real-LLM evaluation suite (`eval/am_bench/`) whe
 
 | Check | Observed Result | Proof Artifact / Command |
 | :--- | :--- | :--- |
+| Medium-scale pack (`v17.2.0`, 6 repos × 26–28 files, Turn-0 preload OFF, strict WSL2, blind live Groq, single run) | **Oracle 6/6, Anti-Vacuity 0/6, live agent 6 / 6 (`100.0% pass@1` @ `$0.00`, `avg_turns=16.5`, `p95=155.5s`)** | [`medium_repo_pack_v172.jsonl`](benchmarks/medium_repo_pack_v172.jsonl) · [`test_v172_phase1_sota_gears_and_medium_pack.py`](tests/test_v172_phase1_sota_gears_and_medium_pack.py) |
 | Continuous Eval Harness (`v16.6.0`–`v17.1.0`, 22 portable tasks: 10 built-in + 6 external + 6 hard multi-file JSONL under live Groq + fail-closed WSL2 `CLONE_NEWNET`/`CLONE_NEWPID` strict sandbox) | **22 / 22 resolved (`100.0% pass@1` @ `$0.00`: `10/10` built-in + `6/6` external + `6/6` hard multi-file; `+50.0pp` vs `v17.0.0` `3/6`, `-22.4%` avg turns, `-25.6%` tokens/resolved, `0` regressions, `0` anti-tamper)** | `omni eval run --suite all --mode agent` · [`external_eval_pack_v168.jsonl`](benchmarks/external_eval_pack_v168.jsonl) · [`hard_multifile_pack_v170.jsonl`](benchmarks/hard_multifile_pack_v170.jsonl) · [`test_v171_turn0_preload_selftest_and_77pct_coverage.py`](tests/test_v171_turn0_preload_selftest_and_77pct_coverage.py) |
 | Public `SWE-bench_Verified` strict audited batch (`v15.1.0`, post-solver `test_patch` apply/revert, 15 instances across `flask`, `pytest`, `requests`, `sympy`) | **8 / 15 resolved (`53.3%`, `$0.00` free-tier pool; 11 / 15 `FAIL_TO_PASS` fixed)** | [`.proof/swebench_verified_v151_audited.json`](.proof/swebench_verified_v151_audited.json) · [`.proof/swebench_v151_predictions.json`](.proof/swebench_v151_predictions.json) |
 | Live Blind Agentic `Terminal-Bench` (`v15.1.0`, `AgentLoop` + WSL2 `CLONE_NEWNET`/`CLONE_NEWPID` oracle) | **10 / 10 passed (`100.0%`, `$0.00`)** | [`.proof/terminal_bench_v151_agentic_live.json`](.proof/terminal_bench_v151_agentic_live.json) |
