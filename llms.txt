@@ -4,7 +4,7 @@
 
 ## Canonical Documentation
 - [README.md](README.md): Complete user & developer guide covering installation, 36 CLI subcommands, 50 workspace tools, 220 deterministic zero-token rails, 2,600+ SHA-256 verified skills & slash commands, 10 engineering personas, MCP/ACP/A2A/AG-UI integrations, live OpenTelemetry OTLP tracing, Infinite Agent Engine, Continuous Eval Harness (Terminal-Bench & SWE-bench), 15 SAST rules, playbooks, benchmarks, and caveats.
-- [CHANGELOG.md](CHANGELOG.md): Keep-a-Changelog release history (v15.1.0 through v16.8.0).
+- [CHANGELOG.md](CHANGELOG.md): Keep-a-Changelog release history (v15.1.0 through v16.9.0).
 - [docs/ENGINEERING_AND_MATH_MANUAL.md](docs/ENGINEERING_AND_MATH_MANUAL.md): Exact mathematical formulations (durable effect fencing, Brier autonomy tiers, PageRank code centrality, RAM worker scaling, Casimir storage pressure, UCB1 evolution, pipe-aware command classification, and two-stage tool probability selection).
 - [CONTRIBUTING.md](CONTRIBUTING.md): Setup, automated verification gate, constitutional seal boundaries, and extension points.
 - [SECURITY.md](SECURITY.md): Defense-in-depth security architecture, secret/SAST rules, symlink protection, and reporting policy.

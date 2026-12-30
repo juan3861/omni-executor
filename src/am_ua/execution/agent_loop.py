@@ -844,6 +844,10 @@ class AgentLoop:
             prefix = f"[{sub_idx}:{tool}] " if total_batch_len > 1 else ""
             return ok, prefix + compressed
 
+        has_mutated_files = False
+        post_edit_test_passes = 0
+        post_edit_test_fail_streak = 0
+
         for turn in range(1, max_turns + 1):
             if steering is not None:
                 if steering.is_cancelled():
@@ -1069,6 +1073,8 @@ class AgentLoop:
             native_tool_results: Dict[str, Tuple[str, str]] = {}
             turn_progress = False
             turn_tools_executed = 0
+            turn_had_passing_check = False
+            turn_had_failing_check = False
             should_break_loop = False
             reject_finish_msg: Optional[str] = None
 
@@ -1578,12 +1584,29 @@ class AgentLoop:
                                         ok = False
                                         if not isinstance(obs, dict) or "error" not in obs:
                                             obs = {"error": f"Output guardrail rejected tool output: {guard_dec.reason}"}
+                                if ok and tool in ("write_file", "replace_in_file", "apply_patch"):
+                                    has_mutated_files = True
+                                    post_edit_test_passes = 0
+                                    post_edit_test_fail_streak = 0
                                 if tool == "run" and isinstance(obs, dict):
                                     out_txt = str(obs.get("output") or obs.get("stderr") or "")
                                     miss_hint = self._extract_missing_symbol_guidance(out_txt, ws.ws)
                                     if miss_hint:
                                         obs["missing_symbol_synthesis_hint"] = miss_hint
-                                    if obs.get("exit_code") not in (0, None):
+                                    run_cmd_low = str((call_args or args).get("command") or "").lower()
+                                    is_check_cmd = any(
+                                        tok in run_cmd_low
+                                        for tok in ("pytest", "python", "unittest", "test", "node ", "cargo ", "go test", "npm test")
+                                    )
+                                    if obs.get("exit_code") == 0 and has_mutated_files and is_check_cmd:
+                                        post_edit_test_passes += 1
+                                        post_edit_test_fail_streak = 0
+                                        turn_had_passing_check = True
+                                    elif obs.get("exit_code") not in (0, None):
+                                        if has_mutated_files and is_check_cmd:
+                                            post_edit_test_fail_streak += 1
+                                            post_edit_test_passes = 0
+                                            turn_had_failing_check = True
                                         edited_paths = [
                                             str((e.get("args") or {}).get("path", ""))
                                             for e in tool_log
@@ -1635,6 +1658,27 @@ class AgentLoop:
             )
             if edit_nudge:
                 stuck_note = f"{stuck_note}\n{edit_nudge}".strip() if stuck_note else edit_nudge
+            if reject_finish_msg is None and turn < max_turns:
+                conv_nudge = ""
+                if post_edit_test_passes >= 2:
+                    conv_nudge = (
+                        f"[STOP_REVERIFYING_CALL_FINISH_NOW: Tests/checks have already passed {post_edit_test_passes} times "
+                        "since your last file edit. Call `finish` immediately on this turn without repeating checks.]"
+                    )
+                elif post_edit_test_passes == 1 and turn_had_passing_check:
+                    conv_nudge = (
+                        "[POST_EDIT_TESTS_PASSING: Your edited code passed execution (exit_code=0). "
+                        "If all prompt requirements and edge cases are satisfied, call `finish` now — "
+                        "avoid burning extra turns on redundant reads or repeated test runs.]"
+                    )
+                elif post_edit_test_fail_streak >= 2 and turn_had_failing_check:
+                    conv_nudge = (
+                        f"[CONSECUTIVE_TEST_FAILURE_RESET: Tests have failed {post_edit_test_fail_streak} consecutive runs. "
+                        "Stop incremental micro-tweaks — re-read the exact failing assertion and implement the cleanest, "
+                        "most direct specification-compliant algorithm from first principles, then re-run tests.]"
+                    )
+                if conv_nudge:
+                    stuck_note = f"{stuck_note}\n{conv_nudge}".strip() if stuck_note else conv_nudge
             if max_turns >= 4 and turn >= max_turns - 2 and turn < max_turns:
                 rem_turns = max_turns - turn
                 budget_nudge = (

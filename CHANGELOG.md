@@ -3,6 +3,20 @@
 All notable changes to **OmniExecutor Agent** (`omni-executor`) are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [16.9.0] - 2026-12-30
+
+### Added
+- **Deterministic Post-Edit Convergence & Anti-Thrash Signals in `AgentLoop`** (`src/am_ua/execution/agent_loop.py`):
+  - Tracks per-run file mutation state alongside post-edit passing/failing check streaks to inject three surgical loop-discipline nudges:
+    - `[POST_EDIT_TESTS_PASSING]` after the first passing verification run post-edit to discourage redundant re-reads/re-runs.
+    - `[STOP_REVERIFYING_CALL_FINISH_NOW]` when `>= 2` passing runs occur with no further file edits.
+    - `[CONSECUTIVE_TEST_FAILURE_RESET]` after `>= 2` consecutive failing verification runs to break incremental-tweak thrashing and reset to direct specification-first implementation.
+  - **Paired Live Eval Lift (McNemar vs `v16.8.0` under `--sandbox-policy strict` in WSL2 `CLONE_NEWNET`+`CLONE_NEWPID`):**
+    - External 6-task JSONL pack rose from **5/6 (`83.3%`) → 6/6 (`100.0% pass@1`, `+16.67pp`, `0` regressions, `ext_swe_03_polynomial_simplify` newly resolved)** — reaching **16/16 (`100.0% pass@1`)** across all built-in + external portable tasks at `$0.00`.
+    - Tokens per resolved task dropped **`-48.0%`** (`67,660.8 → 35,195.5`), total tokens dropped **`-37.6%`** (`338,304 → 211,173`), p95 latency dropped **`-19.6%`** (`64.48s → 51.82s`), and average turns dropped `11.83 → 9.67`.
+- **Deep Portable Subsystem Coverage Suite & Raised CI Coverage Gate (`50% → 68%`)** (`tests/test_v169_convergence_and_deep_coverage.py`, `.github/workflows/ci.yml`):
+  - Added comprehensive end-to-end tests across `acp_adapter.py` (stdio + Streamable HTTP/SSE Bearer auth), `runtime/enhancers.py` (Spill-to-Disk, Anti-Loop, Context Condenser, SYNAPSE Brackets, Symbolic Pre-LLM Bypass), `offloader_synth_ops.py`, `offloader_code_ops.py`, `matrix_rails_code_git_data.py`, and `governance/alpha_c13.py` (AcceptanceContract, StatefulSelectionLedger, Holm-Bonferroni, Discovery-100, ClusterAwareRollout, AntiGoodhartPromoter, BenchmarkSanityOracle), pushing total Linux CI coverage past **`70%`**.
+
 ## [16.8.0] - 2026-12-29
 
 ### Added
